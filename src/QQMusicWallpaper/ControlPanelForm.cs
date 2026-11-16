@@ -28,7 +28,7 @@ internal sealed class ControlPanelForm : Form
     private readonly ComboBox tone = new ComboBox { Name = "ThemeTone", DropDownStyle = ComboBoxStyle.DropDownList, Dock = DockStyle.Top };
     private readonly CheckBox general = Check("GeneralApps", "其他普通应用窗口使用主题效果");
     private readonly TrackBar generalTint = Slider("GeneralTint", 0, 45);
-    private readonly CheckBox qqMusic = Check("QQMusic", "QQ 音乐自身跟随歌词高亮色");
+    private readonly CheckBox qqMusic = Check("QQMusic", "QQ 音乐跟随统一主题配色");
     private readonly TrackBar qqMusicTint = Slider("QQMusicTint", 0, 45);
     private readonly CheckBox taskbarColors = Check("TaskbarColors", "任务栏叠加主题配色（含炫彩与渐变）");
     private readonly CheckBox taskbar = Check("TaskbarAcrylic", "任务栏使用亚克力");
@@ -89,7 +89,7 @@ internal sealed class ControlPanelForm : Form
         tabs.TabPages.Add(generalPage.Item1);
         tabs.TabPages.Add(qqPage.Item1);
         Add(qqPage.Item2, qqMusic);
-        Add(qqPage.Item2, Hint("让 QQ 音乐主窗口与桌面音乐画面叠加自己的歌词高亮色。颜色直接读取原生属性，不随其他应用的炫彩或配色明暗变化。"));
+        Add(qqPage.Item2, Hint("跟随“主题配色”页的单色、暖色炫彩、冷色炫彩、全色炫彩、渐变及配色明暗，与其他应用共用同一套颜色动画。"));
         Add(qqPage.Item2, SliderRow("颜色强度", qqMusicTint, "%"));
         Add(qqPage.Item2, Hint("显示色层覆盖整个音乐画面，包括封面与文字；不会修改 QQ 音乐皮肤或控件属性。暂停壁纸、关闭主题配色或关闭此开关后恢复原画面。"));
         var g = generalPage.Item2;

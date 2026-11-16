@@ -42,7 +42,8 @@ internal static class SurfaceMotionRegression
                 }
                 NotifyWinEvent(0xB, owner.Handle, 0, 0); Pump(160);
                 Rectangle bounds; SurfaceWindows.TryBounds(owner.Handle, out bounds);
-                Assert(surface.Visible && surface.Bounds == bounds, "Color failed to resume at final owner geometry");
+                Assert(surface.Visible && surface.Bounds == bounds, "Color failed to resume at final owner geometry: visible=" + surface.Visible +
+                    "; moving=" + surface.Moving + "; layer=" + surface.Bounds + "; owner=" + bounds);
                 manager.Configure(new SurfaceAppearanceState(new ThemePreferences(), new ExplorerAppearanceSettings(), Color.Teal, false)); manager.Tick();
                 NotifyWinEvent(0xA, owner.Handle, 0, 0); NotifyWinEvent(0xB, owner.Handle, 0, 0); Pump(80);
                 Assert(layers.Count == 0, "Late native event resurrected paused color layers");

@@ -56,6 +56,7 @@ App::App(winrt::ContainerVisual root)
     m_root.Children().InsertAtTop(m_tint);
 
     auto d3dDevice = util::CreateD3D11Device();
+    m_tintDevice = d3dDevice;
     auto dxgiDevice = d3dDevice.as<IDXGIDevice>();
     m_device = CreateDirect3DDevice(dxgiDevice.get());
 
@@ -68,10 +69,50 @@ App::App(winrt::ContainerVisual root)
 
 void App::SetQQMusicTint(uint32_t argb)
 {
+    m_fieldHash = 0;
+    m_tint.Brush(m_tintBrush);
+    m_tint.Opacity(1);
     auto alpha = static_cast<uint8_t>(std::min(115u, argb >> 24));
     m_tintBrush.Color(winrt::Color{ alpha, static_cast<uint8_t>(argb >> 16),
         static_cast<uint8_t>(argb >> 8), static_cast<uint8_t>(argb) });
     m_tint.IsVisible(alpha != 0);
+}
+
+void App::SetQQMusicField(uint32_t const* pixels, int strength)
+{
+    if (!m_tintGraphics)
+    {
+        auto factory = util::CreateD2DFactory();
+        auto device = util::CreateD2DDevice(factory, m_tintDevice);
+        auto graphics = util::CreateCompositionGraphicsDevice(m_compositor, device.get());
+        auto surface = graphics.CreateDrawingSurface({ 64, 40 }, winrt::DirectXPixelFormat::B8G8R8A8UIntNormalized,
+            winrt::DirectXAlphaMode::Premultiplied);
+        auto brush = m_compositor.CreateSurfaceBrush(surface);
+        brush.Stretch(winrt::CompositionStretch::Fill);
+        m_tintGraphics = graphics; m_tintSurface = surface; m_fieldBrush = brush;
+    }
+    auto context = util::SurfaceBeginDraw(m_tintSurface);
+    try
+    {
+        context->SetDpi(96, 96);
+        auto properties = D2D1::BitmapProperties1(D2D1_BITMAP_OPTIONS_NONE,
+            D2D1::PixelFormat(DXGI_FORMAT_B8G8R8A8_UNORM, D2D1_ALPHA_MODE_IGNORE));
+        winrt::com_ptr<ID2D1Bitmap1> bitmap;
+        winrt::check_hresult(context->CreateBitmap(D2D1::SizeU(64, 40), pixels, 64 * 4, &properties, bitmap.put()));
+        context->Clear(D2D1::ColorF(0, 0));
+        context->DrawBitmap(bitmap.get(), D2D1::RectF(0, 0, 64, 40), 1, D2D1_INTERPOLATION_MODE_LINEAR);
+    }
+    catch (...) { util::SurfaceEndDraw(m_tintSurface); throw; }
+    util::SurfaceEndDraw(m_tintSurface);
+    m_tint.Brush(m_fieldBrush);
+    m_tint.Opacity(std::clamp(strength, 0, 45) / 100.0f);
+    m_tint.IsVisible(strength > 0);
+    // Diagnostic checksum of the generated color map actually drawn. No source
+    // image is read back; all pixels came from the shared appearance animation.
+    uint32_t hash = 2166136261u;
+    hash = (hash ^ static_cast<uint32_t>(strength)) * 16777619u;
+    for (int i = 0; i < 64 * 40; ++i) hash = (hash ^ pixels[i]) * 16777619u;
+    m_fieldHash = hash;
 }
 
 uint32_t App::QQMusicTint() const

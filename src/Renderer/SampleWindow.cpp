@@ -167,6 +167,17 @@ LRESULT SampleWindow::MessageHandler(UINT const message, WPARAM const wparam, LP
     static const UINT edgeSettings = RegisterWindowMessageW(L"PiaoklxtMusicWallpaper.EdgeSettings.v1");
     static const UINT tintSettings = RegisterWindowMessageW(L"PiaoklxtMusicWallpaper.QQMusicTint.v1");
     static const UINT tintQuery = RegisterWindowMessageW(L"PiaoklxtMusicWallpaper.QQMusicTint.Query.v1");
+    static const UINT fieldQuery = RegisterWindowMessageW(L"PiaoklxtMusicWallpaper.QQMusicTint.FieldHash.v1");
+    if (message == fieldQuery && m_app) return static_cast<LRESULT>(m_app->QQMusicFieldHash());
+    if (message == WM_COPYDATA && m_app && lparam)
+    {
+        auto packet = reinterpret_cast<COPYDATASTRUCT const*>(lparam);
+        if (packet->dwData != 0x51544631 || packet->cbData != 4 + 64 * 40 * 4 || !packet->lpData) return FALSE;
+        auto values = static_cast<uint32_t const*>(packet->lpData);
+        if (values[0] > 45) return FALSE;
+        try { m_app->SetQQMusicField(values + 1, static_cast<int>(values[0])); return TRUE; }
+        catch (winrt::hresult_error const&) { return FALSE; }
+    }
     if (message == tintSettings && m_app)
     {
         m_app->SetQQMusicTint(static_cast<uint32_t>(wparam));

@@ -37,12 +37,14 @@ internal sealed class AppearanceSurfaces : IDisposable
     private Bitmap field;
     private readonly Func<IntPtr, SurfaceAppearanceState, SurfaceKind> identify;
     private readonly SurfaceMotionEvents motion;
+    private readonly RendererTintChannel tint;
 
     internal AppearanceSurfaces() : this(SurfaceWindows.Identify) { }
 
-    internal AppearanceSurfaces(Func<IntPtr, SurfaceAppearanceState, SurfaceKind> identify)
+    internal AppearanceSurfaces(Func<IntPtr, SurfaceAppearanceState, SurfaceKind> identify, RendererTintChannel tint = null)
     {
         this.identify = identify;
+        this.tint = tint ?? RendererAppearance.Tint;
         motion = new SurfaceMotionEvents(OnMotion);
         timer = new System.Windows.Forms.Timer { Interval = 66 };
         timer.Tick += delegate
@@ -73,14 +75,11 @@ internal sealed class AppearanceSurfaces : IDisposable
     private void Refresh()
     {
         var current = state;
-        Color nativeAccent = PlaybackAccent.LastSampledColor;
-        int qqTint = QQMusicTint.Resolve(current == null ? null : current.Theme, nativeAccent, current != null && current.Active);
-        RendererAppearance.Tint.Apply(qqTint);
         if (current == null || !current.Active)
         { Clear(); return; }
         bool generalColorAvailable = !current.Accent.IsEmpty ||
             (!ThemePaletteColors.UsesPlaybackColor(current.Theme.Palette) && ThemePaletteColors.IsFlowing(current.Theme.Palette));
-        if (!generalColorAvailable && qqTint == 0) { Clear(); return; }
+        if (!generalColorAvailable) { Clear(); return; }
         if (current != previous) { nextDiscovery = 0; previous = current; }
         double seconds = clock.Elapsed.TotalSeconds;
         if (seconds >= nextDiscovery)
@@ -90,15 +89,17 @@ internal sealed class AppearanceSurfaces : IDisposable
         }
         var remove = new List<IntPtr>();
         bool flowing = ThemePaletteColors.IsFlowing(current.Theme.Palette);
-        bool needsField = false;
-        foreach (var surface in surfaces.Values) if (surface.Kind != SurfaceKind.QQMusic) { needsField = true; break; }
+        bool qqEnabled = current.Theme.QQMusic && current.Theme.QQMusicTint > 0;
+        bool needsField = qqEnabled || surfaces.Count > 0;
         if (flowing && needsField)
         {
             Bitmap old = field;
             field = ThemePaletteColors.CreateField(current.Theme.Palette, seconds, current.Accent, current.Theme.Tone);
-            foreach (var surface in surfaces.Values) if (surface.Kind != SurfaceKind.QQMusic) surface.Field = field;
+            foreach (var surface in surfaces.Values) surface.Field = field;
             if (old != null) old.Dispose();
         }
+        if (qqEnabled && flowing) tint.ApplyField(field, current.Theme.QQMusicTint);
+        else tint.Apply(QQMusicTint.Resolve(current.Theme, current.Accent, true));
         foreach (var pair in surfaces)
         {
             IntPtr hwnd = pair.Key;
@@ -120,9 +121,9 @@ internal sealed class AppearanceSurfaces : IDisposable
             {
                 // The parked source is represented by the GPU renderer. Do not
                 // allocate or repaint a second full-sized offscreen color layer.
-                if (qqTint == 0 || !IntersectsDisplay(bounds)) { surface.Hide(); continue; }
+                if (!qqEnabled || !IntersectsDisplay(bounds)) { surface.Hide(); continue; }
                 using (var region = new Region(new Rectangle(Point.Empty, bounds.Size)))
-                    surface.Present(bounds, region, current.Theme.QQMusicTint, null, nativeAccent);
+                    surface.Present(bounds, region, current.Theme.QQMusicTint, flowing ? field : null, accent);
             }
             else if (kind == SurfaceKind.Word || kind == SurfaceKind.Excel || kind == SurfaceKind.PowerPoint)
             {
@@ -192,7 +193,7 @@ internal sealed class AppearanceSurfaces : IDisposable
 
     private void Clear()
     {
-        RendererAppearance.Tint.Apply(0);
+        tint.Apply(0);
         foreach (var value in surfaces.Values) value.Dispose();
         surfaces.Clear();
         if (field != null) { field.Dispose(); field = null; }

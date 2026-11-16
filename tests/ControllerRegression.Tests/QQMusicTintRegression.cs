@@ -4,6 +4,7 @@ using System.Diagnostics;
 using System.Drawing;
 using System.IO;
 using System.Reflection;
+using System.Runtime.InteropServices;
 using System.Runtime.Serialization;
 using System.Threading;
 using System.Windows.Forms;
@@ -16,11 +17,12 @@ internal static class QQMusicTintRegression
 {
     internal static void Register(Action<string, Action> run)
     {
-        run("QQ Music tint preserves native accent across palettes and tone without feedback", ColorPolicy);
+        run("QQ Music tint follows shared solid color and tone without feedback", ColorPolicy);
         run("QQ Music tint panel persists independent switch and bounded strength", Settings);
         run("QQ Music tint renderer channel coalesces and replays after replacement", Channel);
         run("QQ Music tint parked source stays hidden and master disable clears layers", ParkedSource);
-        run("QQ Music tint requests native properties even with an unrelated global palette", NativeRead);
+        run("QQ Music tint shares exact animated fields with all applications", SharedFields);
+        run("QQ Music tint avoids extra native reads for an unrelated global palette", NativeRead);
     }
     private static void Assert(bool value, string message) { if (!value) throw new Exception(message); }
     private static void Pump()
@@ -33,7 +35,8 @@ internal static class QQMusicTintRegression
         {
             var theme = new ThemePreferences { Palette = palette, Tone = tone, QQMusicTint = 22 };
             Color actual = Color.FromArgb(QQMusicTint.Resolve(theme, native, true));
-            Assert(actual.R == native.R && actual.G == native.G && actual.B == native.B && actual.A == 56, "Global palette or tone changed QQ native color");
+            Color expected = ThemePaletteColors.ApplyTone(native, tone);
+            Assert(actual.R == expected.R && actual.G == expected.G && actual.B == expected.B && actual.A == 56, "QQ did not follow shared color/tone");
             Assert(QQMusicTint.Resolve(theme, Color.Empty, true) == 0 && QQMusicTint.Resolve(theme, native, false) == 0, "Missing color or paused session retained tint");
             theme.QQMusic = false; Assert(QQMusicTint.Resolve(theme, native, true) == 0, "QQ switch ignored");
             theme.QQMusic = true; theme.Enabled = false; Assert(QQMusicTint.Resolve(theme, native, true) == 0, "Master switch ignored");
@@ -67,11 +70,19 @@ internal static class QQMusicTintRegression
     private sealed class Fixture : Form
     {
         internal readonly List<int> Colors = new List<int>();
+        internal readonly List<byte[]> Frames = new List<byte[]>();
         internal Fixture() { Bounds = new Rectangle(-18000, -18000, 360, 240); StartPosition = FormStartPosition.Manual; }
         protected override bool ShowWithoutActivation { get { return true; } }
         protected override void WndProc(ref Message message)
         {
             if ((uint)message.Msg == RendererTintChannel.Message) { Colors.Add(unchecked((int)message.WParam.ToInt64())); return; }
+            if (message.Msg == 0x4A)
+            {
+                var packet = (RendererTintChannel.CopyData)Marshal.PtrToStructure(message.LParam, typeof(RendererTintChannel.CopyData));
+                if (packet.Tag.ToInt64() != RendererTintChannel.FieldTag || packet.Size != RendererTintChannel.FieldBytes) return;
+                var bytes = new byte[packet.Size]; Marshal.Copy(packet.Data, bytes, 0, bytes.Length);
+                Frames.Add(bytes); message.Result = new IntPtr(1); return;
+            }
             base.WndProc(ref message);
         }
     }
@@ -106,7 +117,7 @@ internal static class QQMusicTintRegression
             manager.Configure(new SurfaceAppearanceState(theme, new ExplorerAppearanceSettings(), Color.Red, true)); manager.Tick();
             var layers = (Dictionary<IntPtr,TintSurface>)typeof(AppearanceSurfaces).GetField("surfaces", BindingFlags.NonPublic | BindingFlags.Instance).GetValue(manager);
             Assert(layers.Count == 1 && !layers[owner.Handle].Visible, "Parked source added a redundant visible layer");
-            Assert(layers[owner.Handle].Field == null, "QQ-only tint allocated a global animation field");
+            Assert(layers[owner.Handle].Field != null, "QQ lost the shared global animation field");
             theme.QQMusic = false;
             manager.Configure(new SurfaceAppearanceState(theme, new ExplorerAppearanceSettings(), Color.Red, true)); manager.Tick();
             Assert(layers.Count == 0, "QQ disable retained layer");
@@ -127,7 +138,43 @@ internal static class QQMusicTintRegression
             set("officePreferences", new ThemePreferences()); set("palette", ThemePalette.Spectrum);
             set("applyRegistry", new Action<Color,bool?,bool,bool>((c,l,s,d) => {}));
             bool ok = (bool)typeof(ThemeContext).GetMethod("UpdateColor", BindingFlags.Instance | BindingFlags.NonPublic).Invoke(context, new object[] { true });
-            Assert(ok && requested.WaitOne(1000), "Flowing palette stopped native QQ color updates");
+            Assert(ok && !requested.WaitOne(100), "QQ added native property reads to a non-native palette");
+        }
+    }
+
+    private static void SharedFields()
+    {
+        using (var receiver = new Fixture())
+        {
+            var channel = new RendererTintChannel(p => receiver.Handle);
+            channel.SetTarget((uint)Process.GetCurrentProcess().Id);
+            using (var manager = new AppearanceSurfaces((h,s) => SurfaceKind.None, channel))
+            {
+                foreach (var palette in new[] { ThemePalette.Warm, ThemePalette.Cool, ThemePalette.Spectrum, ThemePalette.MonochromeGradient })
+                foreach (ThemeTone tone in Enum.GetValues(typeof(ThemeTone)))
+                {
+                    var theme = new ThemePreferences { Palette = palette, Tone = tone, QQMusicTint = 31 };
+                    manager.Configure(new SurfaceAppearanceState(theme, new ExplorerAppearanceSettings(), Color.Teal, true)); manager.Tick();
+                    var field = (Bitmap)typeof(AppearanceSurfaces).GetField("field", BindingFlags.Instance | BindingFlags.NonPublic).GetValue(manager);
+                    Assert(receiver.Frames.Count > 0, "Flowing palette delivered no renderer field");
+                    var packet = receiver.Frames[receiver.Frames.Count - 1];
+                    Assert(BitConverter.ToInt32(packet, 0) == 31, "Independent QQ strength lost");
+                    var colors = new HashSet<int>();
+                    for (int y = 0; y < 40; y++) for (int x = 0; x < 64; x++)
+                    {
+                        int actual = BitConverter.ToInt32(packet, 4 + (y * 64 + x) * 4);
+                        Assert(actual == field.GetPixel(x, y).ToArgb(), "QQ field diverged from shared application field");
+                        colors.Add(actual);
+                    }
+                    Assert(colors.Count > 100, "Flowing theme collapsed to one representative color");
+                }
+                var solid = new ThemePreferences { Tone = ThemeTone.Light };
+                manager.Configure(new SurfaceAppearanceState(solid, new ExplorerAppearanceSettings(), Color.Coral, true)); manager.Tick(); Pump();
+                Assert(receiver.Colors[receiver.Colors.Count - 1] == QQMusicTint.Resolve(solid, Color.Coral, true), "Field survived transition to solid theme");
+                solid.QQMusic = false;
+                manager.Configure(new SurfaceAppearanceState(solid, new ExplorerAppearanceSettings(), Color.Coral, true)); manager.Tick(); Pump();
+                Assert(receiver.Colors[receiver.Colors.Count - 1] == 0, "Disabled QQ retained a theme");
+            }
         }
     }
 }

@@ -35,6 +35,8 @@ public:
     void SetDesktopViewport(float width, float height, float extension, int edgeDepth);
     void SetQQMusicTint(uint32_t argb);
     uint32_t QQMusicTint() const;
+    void SetQQMusicField(uint32_t const* pixels, int strength);
+    uint32_t QQMusicFieldHash() const { return m_fieldHash; }
 
 private:
     void StartCaptureFromItem(winrt::Windows::Graphics::Capture::GraphicsCaptureItem item);
@@ -50,6 +52,11 @@ private:
     winrt::Windows::UI::Composition::CompositionVisualSurface m_edgeSurface{ nullptr };
     winrt::Windows::UI::Composition::SpriteVisual m_tint{ nullptr };
     winrt::Windows::UI::Composition::CompositionColorBrush m_tintBrush{ nullptr };
+    winrt::com_ptr<ID3D11Device> m_tintDevice;
+    winrt::Windows::UI::Composition::CompositionGraphicsDevice m_tintGraphics{ nullptr };
+    winrt::Windows::UI::Composition::CompositionDrawingSurface m_tintSurface{ nullptr };
+    winrt::Windows::UI::Composition::CompositionSurfaceBrush m_fieldBrush{ nullptr };
+    uint32_t m_fieldHash = 0;
 
     HWND m_mainWindow = nullptr;
 
