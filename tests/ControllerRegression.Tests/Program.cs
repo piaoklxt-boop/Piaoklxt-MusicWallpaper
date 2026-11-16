@@ -1,4 +1,5 @@
 using System;
+using System.Runtime.InteropServices;
 using System.Collections.Generic;
 using System.Diagnostics;
 using System.Drawing;
@@ -82,6 +83,11 @@ internal static class Program
         Run("generic navigation cancels after source movement", () => QueuedNavigation(2));
         Run("hook exceptions release input and unwind callback state", HookExceptionReleasesInput);
         Run("desktop icon guard never sends synchronous queries on its caller", DesktopIconGuardDoesNotSend);
+        Run("desktop file drag never leaks hover to source (left)", () => DesktopFileDragRetainsInput(0x201, 0x202));
+        Run("desktop file drag never leaks hover to source (right)", () => DesktopFileDragRetainsInput(0x204, 0x205));
+        Run("desktop file drag never leaks hover to source (middle)", () => DesktopFileDragRetainsInput(0x207, 0x208));
+        Run("desktop file drag never leaks hover to source (side button)", () => DesktopFileDragRetainsInput(0x20B, 0x20C));
+        Run("desktop file drag guard preserves owned seek and native gestures", OwnedPointerGesturesRemainRouted);
         Run("desktop icon cache preserves icons and releases known clear space", DesktopIconCacheRoutesKnownPoints);
         Run("desktop icon cache rejects expired and moved snapshots", DesktopIconCacheRejectsStale);
         Run("desktop icon cache never waits for a scan or publishes a cancelled scan", DesktopIconCacheDoesNotWait);
@@ -149,6 +155,73 @@ internal static class Program
             Assert(source.IconQueries == 0, "The hook-side guard sent LVM_HITTEST synchronously.");
             Assert(protectedPoint, "Unknown icon ownership must retain Explorer input.");
         }
+    }
+
+    private static void DesktopFileDragRetainsInput(uint down, uint up)
+    {
+        using (var source = new TestSourceWindow())
+        {
+            var controller = CreateController(source);
+            SetField(controller, "volumeControlAreas", new Rectangle[0]);
+            Rectangle work = Screen.PrimaryScreen.WorkingArea;
+            Point start = new Point(work.Left + work.Width / 2, work.Top + work.Height / 2);
+            Point end = new Point(start.X + 40, start.Y + 40);
+            // Feed the real hook processor without installing a hook or injecting
+            // system input. Only the owned offscreen source can receive messages.
+            // A null icon snapshot conservatively leaves the press with Explorer.
+            DispatchFixturePointer(controller, 0x200, start);
+            Application.DoEvents();
+            Assert(source.PointerMoves == 1, "Idle hover did not reach the owned source fixture.");
+            DispatchFixturePointer(controller, down, start);
+            DispatchFixturePointer(controller, 0x200, end);
+            Application.DoEvents();
+            Assert(source.PointerMoves == 1 && source.Clicks.Count == 0,
+                "Explorer-owned file drag forwarded hover into the source player.");
+            DispatchFixturePointer(controller, up, end);
+            DispatchFixturePointer(controller, 0x200, end);
+            Application.DoEvents();
+            Assert(source.PointerMoves == 2, "Idle hover did not resume after file drag release.");
+        }
+    }
+
+    private static void OwnedPointerGesturesRemainRouted()
+    {
+        using (var source = new TestSourceWindow())
+        {
+            var controller = CreateController(source);
+            Rectangle work = Screen.PrimaryScreen.WorkingArea;
+            Point point = new Point(work.Left + 100, work.Top + 100);
+            DispatchFixturePointer(controller, 0x201, point);
+            SetField(controller, "interactionActive", true);
+            SetField(controller, "progressSeekActive", true);
+            DispatchFixturePointer(controller, 0x200, point);
+            Assert((Point)GetField(controller, "pendingProgressSeekPoint") == point,
+                "The desktop drag guard blocked an owned seek gesture.");
+            SetField(controller, "progressSeekActive", false);
+            SetField(controller, "interactionTarget", source.Handle);
+            DispatchFixturePointer(controller, 0x200, point, true);
+            Application.DoEvents();
+            Assert(source.PointerMoves == 1, "The desktop drag guard blocked owned native pointer delivery.");
+            DispatchFixturePointer(controller, 0x202, point, true);
+            Assert(!(bool)GetField(controller, "interactionActive"), "Native gesture did not release.");
+        }
+    }
+
+    private static void DispatchFixturePointer(WallpaperContext controller, uint message, Point point, bool consumed = false)
+    {
+        var data = new Native.MSLLHOOKSTRUCT { pt = new Native.POINT { X = point.X, Y = point.Y } };
+        IntPtr buffer = Marshal.AllocHGlobal(Marshal.SizeOf(typeof(Native.MSLLHOOKSTRUCT)));
+        try
+        {
+            IntPtr surface = Native.GetAncestor(Native.WindowFromPoint(data.pt), 2u);
+            Assert(surface != IntPtr.Zero, "Fixture needs an existing screen surface for read-only hit testing.");
+            SetField(controller, "desktopRootWindow", surface);
+            SetField(controller, "lastHoverForwarded", DateTime.MinValue);
+            Marshal.StructureToPtr(data, buffer, false);
+            Assert((IntPtr)Invoke(controller, "ProcessMouseHookEvent", 0, new IntPtr(message), buffer) == new IntPtr(consumed ? 1 : 0),
+                "Pointer event ownership changed.");
+        }
+        finally { Marshal.FreeHGlobal(buffer); }
     }
 
     private static void SourceIdentityMismatch()
@@ -798,6 +871,7 @@ internal static class Program
     private sealed class TestSourceWindow : NativeWindow, IDisposable
     {
         internal int IconQueries;
+        internal int PointerMoves;
         internal int DoubleClicks;
         internal readonly List<Point> Wheels = new List<Point>();
         internal short WheelDelta;
@@ -839,6 +913,7 @@ internal static class Program
 
         protected override void WndProc(ref Message message)
         {
+            if (message.Msg == 0x200) { PointerMoves++; message.Result = IntPtr.Zero; return; }
             if (message.Msg == 0x203) { DoubleClicks++; message.Result = IntPtr.Zero; return; }
             if (message.Msg == 0x20A)
             {

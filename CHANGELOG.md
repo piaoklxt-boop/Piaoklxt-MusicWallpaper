@@ -1,5 +1,11 @@
 # Changelog
 
+## Unreleased — 1.4.1 candidate
+
+- 修复桌面文件拖动期间仍向 QQ 音乐转发悬停移动的问题：按住鼠标键时，非播放器自有手势的移动与滚轮留给 Windows；松开后恢复悬停。保留播放器进度拖动和已接管的原生控件手势。
+- 回归通过自有离屏窗口执行真实输入处理路径，不移动用户文件；桌面多文件实际拖放仍需用户实机确认。
+- Keep Windows-owned file drags separate from QQ Music hover/wheel forwarding, while preserving owned seek and native gestures. Live multi-file drag acceptance is separate from offscreen regression coverage.
+
 ## 1.4.0 - 2026-11-15
 
 ### 新增与改进

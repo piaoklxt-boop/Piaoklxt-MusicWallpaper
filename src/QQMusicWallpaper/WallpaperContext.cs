@@ -179,6 +179,10 @@ internal sealed class WallpaperContext : ApplicationContext
 	private long lastMouseHookDurationTicks;
 	private long maxMouseHookDurationTicks;
 	private int activeMouseHookCallbacks;
+
+	// Only the hook thread updates this. Explorer-owned presses must not turn
+	// into source-player hover or wheel messages after leaving an icon.
+	private int pressedPointerButtons;
 	private Exception pendingMouseHookException;
 	private volatile int mouseHookStage;
 	private long accessibilityCaptureCount;
@@ -1276,6 +1280,8 @@ internal sealed class WallpaperContext : ApplicationContext
 
 	private IntPtr ProcessMouseHookEvent(int code, IntPtr wParam, IntPtr lParam)
 	{
+		uint pointerMessage = (uint)wParam.ToInt64();
+		if (code >= 0) TrackPointerButtons(pointerMessage, lParam);
 		if (code < 0 || !enabled || suspended || !embedded || !IsCurrentSourceWindow())
 		{
 			return CallNextMouseHook(code, wParam, lParam);
@@ -1342,6 +1348,12 @@ internal sealed class WallpaperContext : ApplicationContext
 		{
 			return CallNextMouseHook(code, wParam, lParam);
 		}
+		// Owned seek/popup gestures above retain their existing routing. All
+		// other held-button movement belongs to Windows (icons, marquee, OLE
+		// file drags and gestures that entered from another application).
+		if ((num == WmMouseMove || num == WmMouseWheel) &&
+			(pressedPointerButtons != 0 || IsPointerButtonDown()))
+			return CallNextMouseHook(code, wParam, lParam);
 		if (num == WmLButtonUp || num == WmRButtonUp)
 		{
 			return CallNextMouseHook(code, wParam, lParam);
@@ -2750,6 +2762,39 @@ internal sealed class WallpaperContext : ApplicationContext
 		}
 	}
 
+	private void TrackPointerButtons(uint message, IntPtr data)
+	{
+		int mask;
+		bool down;
+		switch (message)
+		{
+		case 0x201: mask = 1; down = true; break;
+		case 0x202: mask = 1; down = false; break;
+		case 0x204: mask = 2; down = true; break;
+		case 0x205: mask = 2; down = false; break;
+		case 0x207: mask = 4; down = true; break;
+		case 0x208: mask = 4; down = false; break;
+		case 0x20B:
+		case 0x20C:
+			if (data == IntPtr.Zero) return;
+			mask = ((uint)Marshal.ReadInt32(data, 8) >> 16) == 2 ? 16 : 8;
+			down = message == 0x20B;
+			break;
+		default: return;
+		}
+		if (down) pressedPointerButtons |= mask;
+		else pressedPointerButtons &= ~mask;
+	}
+
+	private static bool IsPointerButtonDown()
+	{
+		return (Native.GetAsyncKeyState(1) & 0x8000) != 0 ||
+			(Native.GetAsyncKeyState(2) & 0x8000) != 0 ||
+			(Native.GetAsyncKeyState(4) & 0x8000) != 0 ||
+			(Native.GetAsyncKeyState(5) & 0x8000) != 0 ||
+			(Native.GetAsyncKeyState(6) & 0x8000) != 0;
+	}
+
 	private void ForwardHoverToSource(Point screenPoint, Rectangle work)
 	{
 		IntPtr fixedTarget = IsVolumePoint(screenPoint) ? qqWindow : IntPtr.Zero;
@@ -3170,6 +3215,7 @@ internal sealed class WallpaperContext : ApplicationContext
 			Thread thread = new Thread((ThreadStart)delegate
 			{
 				uint currentThreadId = Native.GetCurrentThreadId();
+				pressedPointerButtons = 0;
 				IntPtr intPtr = Native.SetWindowsHookEx(14, mouseProc, IntPtr.Zero, 0u);
 				lock (mouseHookSync)
 				{

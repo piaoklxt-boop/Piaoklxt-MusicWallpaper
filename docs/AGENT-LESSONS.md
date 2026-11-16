@@ -4,6 +4,13 @@ This is the project record of approaches that failed during development. It cont
 
 ## v1.2.1 audit and acceptance corrections
 
+### Explorer-owned file drags leaked hover into the source player
+
+- **Failure:** Desktop multi-selection worked, but dragging selected files could bring QQ Music out instead of moving the files.
+- **Reproduction:** The real hook processor passed an icon-protected press to Explorer, then posted subsequent movement to an owned offscreen source through the hover path. Both left and right drags failed the no-forwarding assertion before the fix.
+- **Correction:** Track held pointer buttons across the hook, including events outside the desktop, and check native held-button state for gestures already active when the hook starts. Suppress non-owned hover/wheel forwarding until release; keep owned seek/native gesture dispatch ahead of this guard. Reset tracked buttons when installing the hook.
+- **Guardrail:** Controller regressions cover left/right/middle/side-button drags, hover resumption and owned gesture routing. They neither move real user files nor prove every QQ Music drag side effect; live desktop multi-file acceptance remains separate.
+
 ### Hit testing and invocation used different comment selectors
 
 - **Failure:** The repeated-player-bar regression selected the active comment hit region, but actual invocation could still choose the deeper stale control.
