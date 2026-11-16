@@ -46,6 +46,15 @@ App::App(winrt::ContainerVisual root)
     m_brush.Stretch(winrt::CompositionStretch::Uniform);
     m_root.Children().InsertAtTop(m_content);
 
+    // One GPU composition brush over the mirror and its bottom extension.
+    // No extra capture, pixel readback, source mutation or input-owning window.
+    m_tintBrush = m_compositor.CreateColorBrush(winrt::Color{ 0, 0, 0, 0 });
+    m_tint = m_compositor.CreateSpriteVisual();
+    m_tint.RelativeSizeAdjustment({ 1, 1 });
+    m_tint.Brush(m_tintBrush);
+    m_tint.IsVisible(false);
+    m_root.Children().InsertAtTop(m_tint);
+
     auto d3dDevice = util::CreateD3D11Device();
     auto dxgiDevice = d3dDevice.as<IDXGIDevice>();
     m_device = CreateDirect3DDevice(dxgiDevice.get());
@@ -55,6 +64,21 @@ App::App(winrt::ContainerVisual root)
     {
         m_dirtyRegionVisualizer = std::make_shared<DirtyRegionVisualizer>(d3dDevice);
     }
+}
+
+void App::SetQQMusicTint(uint32_t argb)
+{
+    auto alpha = static_cast<uint8_t>(std::min(115u, argb >> 24));
+    m_tintBrush.Color(winrt::Color{ alpha, static_cast<uint8_t>(argb >> 16),
+        static_cast<uint8_t>(argb >> 8), static_cast<uint8_t>(argb) });
+    m_tint.IsVisible(alpha != 0);
+}
+
+uint32_t App::QQMusicTint() const
+{
+    auto color = m_tintBrush.Color();
+    return (static_cast<uint32_t>(color.A) << 24) | (static_cast<uint32_t>(color.R) << 16) |
+        (static_cast<uint32_t>(color.G) << 8) | color.B;
 }
 
 void App::SetDesktopViewport(float width, float height, float extension, int edgeDepth)

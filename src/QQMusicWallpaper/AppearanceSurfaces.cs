@@ -73,9 +73,14 @@ internal sealed class AppearanceSurfaces : IDisposable
     private void Refresh()
     {
         var current = state;
-        if (current == null || !current.Active || (current.Accent.IsEmpty &&
-            (ThemePaletteColors.UsesPlaybackColor(current.Theme.Palette) || !ThemePaletteColors.IsFlowing(current.Theme.Palette))))
+        Color nativeAccent = PlaybackAccent.LastSampledColor;
+        int qqTint = QQMusicTint.Resolve(current == null ? null : current.Theme, nativeAccent, current != null && current.Active);
+        RendererAppearance.Tint.Apply(qqTint);
+        if (current == null || !current.Active)
         { Clear(); return; }
+        bool generalColorAvailable = !current.Accent.IsEmpty ||
+            (!ThemePaletteColors.UsesPlaybackColor(current.Theme.Palette) && ThemePaletteColors.IsFlowing(current.Theme.Palette));
+        if (!generalColorAvailable && qqTint == 0) { Clear(); return; }
         if (current != previous) { nextDiscovery = 0; previous = current; }
         double seconds = clock.Elapsed.TotalSeconds;
         if (seconds >= nextDiscovery)
@@ -85,11 +90,13 @@ internal sealed class AppearanceSurfaces : IDisposable
         }
         var remove = new List<IntPtr>();
         bool flowing = ThemePaletteColors.IsFlowing(current.Theme.Palette);
-        if (flowing && surfaces.Count > 0)
+        bool needsField = false;
+        foreach (var surface in surfaces.Values) if (surface.Kind != SurfaceKind.QQMusic) { needsField = true; break; }
+        if (flowing && needsField)
         {
             Bitmap old = field;
             field = ThemePaletteColors.CreateField(current.Theme.Palette, seconds, current.Accent, current.Theme.Tone);
-            foreach (var surface in surfaces.Values) surface.Field = field;
+            foreach (var surface in surfaces.Values) if (surface.Kind != SurfaceKind.QQMusic) surface.Field = field;
             if (old != null) old.Dispose();
         }
         foreach (var pair in surfaces)
@@ -106,9 +113,18 @@ internal sealed class AppearanceSurfaces : IDisposable
             { surface.Hide(); continue; }
             Rectangle[] content = null;
             var kind = surface.Kind;
+            if (kind != SurfaceKind.QQMusic && !generalColorAvailable) { surface.Hide(); continue; }
             int strength = current.Theme.OfficeTint;
             Color accent = ThemePaletteColors.ApplyTone(current.Accent, current.Theme.Tone);
-            if (kind == SurfaceKind.Word || kind == SurfaceKind.Excel || kind == SurfaceKind.PowerPoint)
+            if (kind == SurfaceKind.QQMusic)
+            {
+                // The parked source is represented by the GPU renderer. Do not
+                // allocate or repaint a second full-sized offscreen color layer.
+                if (qqTint == 0 || !IntersectsDisplay(bounds)) { surface.Hide(); continue; }
+                using (var region = new Region(new Rectangle(Point.Empty, bounds.Size)))
+                    surface.Present(bounds, region, current.Theme.QQMusicTint, null, nativeAccent);
+            }
+            else if (kind == SurfaceKind.Word || kind == SurfaceKind.Excel || kind == SurfaceKind.PowerPoint)
             {
                 if (current.Theme.OfficeInterface != current.Theme.OfficeContent)
                 {
@@ -176,10 +192,17 @@ internal sealed class AppearanceSurfaces : IDisposable
 
     private void Clear()
     {
+        RendererAppearance.Tint.Apply(0);
         foreach (var value in surfaces.Values) value.Dispose();
         surfaces.Clear();
         if (field != null) { field.Dispose(); field = null; }
         nextDiscovery = 0;
+    }
+
+    internal static bool IntersectsDisplay(Rectangle bounds)
+    {
+        foreach (var screen in Screen.AllScreens) if (screen.Bounds.IntersectsWith(bounds)) return true;
+        return false;
     }
 
     private void OnMotion(IntPtr hwnd, uint type)
@@ -203,7 +226,7 @@ internal sealed class AppearanceSurfaces : IDisposable
     public void Dispose() { motion.Dispose(); timer.Dispose(); Clear(); }
 }
 
-internal enum SurfaceKind { None, Word, Excel, PowerPoint, Explorer, Taskbar, Application }
+internal enum SurfaceKind { None, Word, Excel, PowerPoint, Explorer, Taskbar, Application, QQMusic }
 
 internal sealed class SurfaceDpiScope : IDisposable
 {
@@ -238,6 +261,18 @@ internal static class SurfaceWindows
     {
         string name = ClassName(hwnd), process;
         SurfaceKind kind;
+        if (name == "TXGuiFoundation")
+        {
+            uint owner; Native.GetWindowThreadProcessId(hwnd, out owner);
+            if (ProcessIdentity.Matches(owner, "QQMusic"))
+            {
+                long style = Native.GetWindowLongPtr(hwnd, -16).ToInt64();
+                long extended = Native.GetWindowLongPtr(hwnd, -20).ToInt64();
+                bool main = GetWindow(hwnd, 4) == IntPtr.Zero && (style & 0x40000000L) == 0 &&
+                    (extended & 0x08000080L) == 0 && ((style & 0x20000L) != 0 || (extended & 0x40000L) != 0);
+                return main && state.Theme.QQMusic && state.Theme.QQMusicTint > 0 ? SurfaceKind.QQMusic : SurfaceKind.None;
+            }
+        }
         bool content = state.Theme.OfficeTint > 0 && (state.Theme.OfficeInterface || state.Theme.OfficeContent);
         if (name == "OpusApp" && content && state.Theme.Word) { kind = SurfaceKind.Word; process = "WINWORD"; }
         else if (name == "XLMAIN" && content && state.Theme.Excel) { kind = SurfaceKind.Excel; process = "EXCEL"; }

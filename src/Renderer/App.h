@@ -33,6 +33,8 @@ public:
     void StopCapture();
     void InitializeWithWindow(HWND window);
     void SetDesktopViewport(float width, float height, float extension, int edgeDepth);
+    void SetQQMusicTint(uint32_t argb);
+    uint32_t QQMusicTint() const;
 
 private:
     void StartCaptureFromItem(winrt::Windows::Graphics::Capture::GraphicsCaptureItem item);
@@ -46,6 +48,8 @@ private:
     winrt::Windows::UI::Composition::CompositionSurfaceBrush m_brush{ nullptr };
     winrt::Windows::UI::Composition::SpriteVisual m_edge{ nullptr };
     winrt::Windows::UI::Composition::CompositionVisualSurface m_edgeSurface{ nullptr };
+    winrt::Windows::UI::Composition::SpriteVisual m_tint{ nullptr };
+    winrt::Windows::UI::Composition::CompositionColorBrush m_tintBrush{ nullptr };
 
     HWND m_mainWindow = nullptr;
 

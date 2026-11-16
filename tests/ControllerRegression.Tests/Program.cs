@@ -72,6 +72,7 @@ internal static class Program
         VividThemeRegression.Register(Run);
         SurfaceMotionRegression.Register(Run);
         BroadThemeRegression.Register(Run);
+        QQMusicTintRegression.Register(Run);
         RenderingConflictRegression.Register(Run);
         PlaybackAccentRegression.Register(Run);
         NativeLyricsColorRegression.Register(Run);

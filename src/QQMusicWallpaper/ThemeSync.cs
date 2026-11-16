@@ -361,7 +361,7 @@ namespace QQMusicWallpaperThemeSync
                 try
                 {
                     bool playback = QQMusicWallpaper.ThemePaletteColors.UsesPlaybackColor(palette);
-                    var sample = playback || matchBrightness ? samples.Read() : null;
+                    var sample = playback || matchBrightness || (officePreferences.QQMusic && officePreferences.QQMusicTint > 0) ? samples.Read() : null;
                     Color color = playback ? (sample == null ? QQMusicWallpaper.PlaybackAccent.LastSampledColor : sample.Color) : QQMusicWallpaper.ThemePaletteColors.Resolve(palette, 0);
                     // Follow native lyric foreground contrast independently of accent color.
                     bool? light = matchBrightness ? (sample == null ? lastLight : (bool?)(sample.Brightness > .61)) : null;

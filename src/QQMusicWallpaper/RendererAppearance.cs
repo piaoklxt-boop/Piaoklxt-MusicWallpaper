@@ -7,6 +7,8 @@ namespace QQMusicWallpaper;
 
 internal static class RendererAppearance
 {
+    internal static readonly RendererTintChannel Tint = new RendererTintChannel(
+        pid => FindSurface(pid, Native.FindWindow("Progman", null)));
     internal static IntPtr FindSurface(uint pid, IntPtr desktop)
     {
         if (desktop == IntPtr.Zero || !Native.IsWindow(desktop)) return IntPtr.Zero;

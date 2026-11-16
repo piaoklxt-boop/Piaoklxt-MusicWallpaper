@@ -884,6 +884,7 @@ internal sealed class WallpaperContext : ApplicationContext
             startInfo.EnvironmentVariables["QQMUSIC_WALLPAPER_EDGE_DEPTH"] =
                 (appearance.ExtendBottom ? appearance.EdgeDepth : 0).ToString(System.Globalization.CultureInfo.InvariantCulture);
             rendererProcess = Process.Start(startInfo);
+            RendererAppearance.Tint.SetTarget(rendererProcess == null ? 0 : (uint)rendererProcess.Id);
 			if (rendererProcess != null && rendererJob != IntPtr.Zero && !Native.AssignProcessToJobObject(rendererJob, rendererProcess.Handle))
 			{
 				Log("Could not attach renderer to controller job; Win32=" + Marshal.GetLastWin32Error());
@@ -1103,6 +1104,7 @@ internal sealed class WallpaperContext : ApplicationContext
 
 	private void StopRenderer()
 	{
+		RendererAppearance.Tint.SetTarget(0);
 		CancelPendingQQPopupPresentation();
 		try
 		{

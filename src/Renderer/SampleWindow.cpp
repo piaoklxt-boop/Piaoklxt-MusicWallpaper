@@ -165,6 +165,15 @@ SampleWindow::~SampleWindow()
 LRESULT SampleWindow::MessageHandler(UINT const message, WPARAM const wparam, LPARAM const lparam)
 {
     static const UINT edgeSettings = RegisterWindowMessageW(L"PiaoklxtMusicWallpaper.EdgeSettings.v1");
+    static const UINT tintSettings = RegisterWindowMessageW(L"PiaoklxtMusicWallpaper.QQMusicTint.v1");
+    static const UINT tintQuery = RegisterWindowMessageW(L"PiaoklxtMusicWallpaper.QQMusicTint.Query.v1");
+    if (message == tintSettings && m_app)
+    {
+        m_app->SetQQMusicTint(static_cast<uint32_t>(wparam));
+        return 0;
+    }
+    // Read-only diagnostic reports the actual composition brush, not a receipt.
+    if (message == tintQuery && m_app) return static_cast<LRESULT>(m_app->QQMusicTint());
     if (message == edgeSettings && m_app)
     {
         m_extendBottom = wparam != 0;
