@@ -144,9 +144,9 @@ namespace QQMusicWallpaperThemeSync
             // controller's UI thread: its low-level mouse hook runs there.
             timer = new System.Threading.Timer(s => UpdateColor(false), null, 1500, 1500);
             UpdateMenu();
-            if (enabled && wallpaperSessionActive)
+            if (enabled)
             {
-                ThemeRegistry.Backup(backupPath);
+                if (wallpaperSessionActive) ThemeRegistry.Backup(backupPath);
                 UpdateColor(true);
             }
         }
@@ -258,7 +258,7 @@ namespace QQMusicWallpaperThemeSync
         private void RefreshSurfaces()
         {
             surfaces.Configure(new QQMusicWallpaper.SurfaceAppearanceState(CurrentPreferences(), explorerPreferences,
-                lastColor, wallpaperSessionActive && !shuttingDown));
+                lastColor, wallpaperSessionActive && !shuttingDown, !shuttingDown));
         }
 
         private void UpdateMenu()
@@ -283,8 +283,8 @@ namespace QQMusicWallpaperThemeSync
                     if (wallpaperSessionActive)
                     {
                         ThemeRegistry.Backup(backupPath);
-                        UpdateColor(true);
                     }
+                    UpdateColor(true);
                 }
                 else
                 {
@@ -325,6 +325,9 @@ namespace QQMusicWallpaperThemeSync
                 ThemeRegistry.Restore(backupPath);
                 lastColor = Color.Empty;
                 lastLight = null;
+                // The restored QQ main window keeps its own display theme;
+                // system/other application appearance is no longer active.
+                UpdateColor(true);
                 RefreshSurfaces();
             }
         }
@@ -357,23 +360,24 @@ namespace QQMusicWallpaperThemeSync
         {
             lock (updateLock)
             {
-                if (!enabled || !wallpaperSessionActive || shuttingDown) return true;
+                if (!enabled || shuttingDown || (!wallpaperSessionActive &&
+                    (!officePreferences.QQMusic || officePreferences.QQMusicTint <= 0))) return true;
                 try
                 {
                     bool playback = QQMusicWallpaper.ThemePaletteColors.UsesPlaybackColor(palette);
-                    var sample = playback || matchBrightness ? samples.Read() : null;
+                    var sample = playback || (wallpaperSessionActive && matchBrightness) ? samples.Read() : null;
                     Color color = playback ? (sample == null ? QQMusicWallpaper.PlaybackAccent.LastSampledColor : sample.Color) : QQMusicWallpaper.ThemePaletteColors.Resolve(palette, 0);
                     // Follow native lyric foreground contrast independently of accent color.
                     bool? light = matchBrightness ? (sample == null ? lastLight : (bool?)(sample.Brightness > .61)) : null;
                     if (color.IsEmpty)
                     {
-                        if (force) ThemeRegistry.ApplyBrightness(light, darkApps);
+                        if (force && wallpaperSessionActive) ThemeRegistry.ApplyBrightness(light, darkApps);
                         return true;
                     }
                     int delta = lastColor.IsEmpty ? 1000 : Math.Abs(color.R - lastColor.R) + Math.Abs(color.G - lastColor.G) + Math.Abs(color.B - lastColor.B);
                     if (force || (playback ? delta > 0 : delta > 35) || light != lastLight)
                     {
-                        applyRegistry(color, light, colorizeShell, darkApps);
+                        if (wallpaperSessionActive) applyRegistry(color, light, colorizeShell, darkApps);
                         lastColor = color;
                         lastLight = light;
                         RefreshSurfaces();

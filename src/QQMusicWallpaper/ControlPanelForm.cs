@@ -91,7 +91,7 @@ internal sealed class ControlPanelForm : Form
         Add(qqPage.Item2, qqMusic);
         Add(qqPage.Item2, Hint("跟随“主题配色”页的单色、暖色炫彩、冷色炫彩、全色炫彩、渐变及配色明暗，与其他应用共用同一套颜色动画。"));
         Add(qqPage.Item2, SliderRow("颜色强度", qqMusicTint, "%"));
-        Add(qqPage.Item2, Hint("显示色层覆盖整个音乐画面，包括封面与文字；不会修改 QQ 音乐皮肤或控件属性。暂停壁纸、关闭主题配色或关闭此开关后恢复原画面。"));
+        Add(qqPage.Item2, Hint("显示色层覆盖整个音乐画面，包括封面与文字；不会修改 QQ 音乐皮肤或控件属性。暂停壁纸后，QQ 音乐普通窗口仍保留配色；关闭主题配色或此开关后恢复原画面。"));
         var g = generalPage.Item2;
         Add(g, general);
         Add(g, Hint("默认覆盖浏览器、编辑器等普通应用主窗口，使用相同的单色、渐变或炫彩及浅色／深色效果。"));

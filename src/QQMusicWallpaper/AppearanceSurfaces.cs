@@ -17,8 +17,12 @@ internal sealed class SurfaceAppearanceState
     internal readonly ExplorerAppearanceSettings Explorer;
     internal readonly Color Accent;
     internal readonly bool Active;
-    internal SurfaceAppearanceState(ThemePreferences theme, ExplorerAppearanceSettings explorer, Color accent, bool active)
-    { Theme = theme.Copy(); Explorer = explorer.Copy(); Accent = accent; Active = active && theme.Enabled; }
+    internal readonly bool QQWindowActive;
+    internal SurfaceAppearanceState(ThemePreferences theme, ExplorerAppearanceSettings explorer, Color accent, bool active, bool qqWindowActive = false)
+    {
+        Theme = theme.Copy(); Explorer = explorer.Copy(); Accent = accent; Active = active && theme.Enabled;
+        QQWindowActive = (active || qqWindowActive) && theme.Enabled && theme.QQMusic && theme.QQMusicTint > 0;
+    }
 }
 
 // Runs on the theme worker's UI thread, never the desktop input hook thread.
@@ -75,7 +79,7 @@ internal sealed class AppearanceSurfaces : IDisposable
     private void Refresh()
     {
         var current = state;
-        if (current == null || !current.Active)
+        if (current == null || (!current.Active && !current.QQWindowActive))
         { Clear(); return; }
         bool generalColorAvailable = !current.Accent.IsEmpty ||
             (!ThemePaletteColors.UsesPlaybackColor(current.Theme.Palette) && ThemePaletteColors.IsFlowing(current.Theme.Palette));
@@ -89,8 +93,8 @@ internal sealed class AppearanceSurfaces : IDisposable
         }
         var remove = new List<IntPtr>();
         bool flowing = ThemePaletteColors.IsFlowing(current.Theme.Palette);
-        bool qqEnabled = current.Theme.QQMusic && current.Theme.QQMusicTint > 0;
-        bool needsField = qqEnabled || surfaces.Count > 0;
+        bool qqEnabled = current.QQWindowActive;
+        bool needsField = (current.Active && qqEnabled) || surfaces.Count > 0;
         if (flowing && needsField)
         {
             Bitmap old = field;
@@ -98,8 +102,8 @@ internal sealed class AppearanceSurfaces : IDisposable
             foreach (var surface in surfaces.Values) surface.Field = field;
             if (old != null) old.Dispose();
         }
-        if (qqEnabled && flowing) tint.ApplyField(field, current.Theme.QQMusicTint);
-        else tint.Apply(QQMusicTint.Resolve(current.Theme, current.Accent, true));
+        if (current.Active && qqEnabled && flowing) tint.ApplyField(field, current.Theme.QQMusicTint);
+        else tint.Apply(QQMusicTint.Resolve(current.Theme, current.Accent, current.Active));
         foreach (var pair in surfaces)
         {
             IntPtr hwnd = pair.Key;
@@ -178,6 +182,7 @@ internal sealed class AppearanceSurfaces : IDisposable
             if (!Native.IsWindowVisible(hwnd) || Native.IsIconic(hwnd)) return true;
             SurfaceKind kind = identify(hwnd, current);
             if (kind == SurfaceKind.None) return true;
+            if (!current.Active && kind != SurfaceKind.QQMusic) return true;
             wanted.Add(hwnd);
             if (!surfaces.ContainsKey(hwnd))
             {
@@ -267,11 +272,7 @@ internal static class SurfaceWindows
             uint owner; Native.GetWindowThreadProcessId(hwnd, out owner);
             if (ProcessIdentity.Matches(owner, "QQMusic"))
             {
-                long style = Native.GetWindowLongPtr(hwnd, -16).ToInt64();
-                long extended = Native.GetWindowLongPtr(hwnd, -20).ToInt64();
-                bool main = GetWindow(hwnd, 4) == IntPtr.Zero && (style & 0x40000000L) == 0 &&
-                    (extended & 0x08000080L) == 0 && ((style & 0x20000L) != 0 || (extended & 0x40000L) != 0);
-                return main && state.Theme.QQMusic && state.Theme.QQMusicTint > 0 ? SurfaceKind.QQMusic : SurfaceKind.None;
+                return IsQQMainWindow(hwnd) && state.QQWindowActive ? SurfaceKind.QQMusic : SurfaceKind.None;
             }
         }
         bool content = state.Theme.OfficeTint > 0 && (state.Theme.OfficeInterface || state.Theme.OfficeContent);
@@ -293,6 +294,18 @@ internal static class SurfaceWindows
         }
         uint pid; Native.GetWindowThreadProcessId(hwnd, out pid);
         return ProcessIdentity.Matches(pid, process) ? kind : SurfaceKind.None;
+    }
+
+    // Called only after verifying QQMusic process identity and TXGuiFoundation.
+    // QQ draws its own caption controls and can clear WS_EX_APPWINDOW while
+    // changing pages/skins. Standard minimize/caption bits are not identity.
+    internal static bool IsQQMainWindow(IntPtr hwnd)
+    {
+        long style = Native.GetWindowLongPtr(hwnd, -16).ToInt64();
+        long extended = Native.GetWindowLongPtr(hwnd, -20).ToInt64();
+        Rectangle bounds;
+        return GetWindow(hwnd, 4) == IntPtr.Zero && (style & 0x40000000L) == 0 &&
+            (extended & 0x08000080L) == 0 && TryBounds(hwnd, out bounds) && bounds.Width >= 320 && bounds.Height >= 180;
     }
 
     internal static bool OrdinaryApplication(IntPtr hwnd, string name)

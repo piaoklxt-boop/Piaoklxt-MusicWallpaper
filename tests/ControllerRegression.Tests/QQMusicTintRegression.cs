@@ -23,6 +23,9 @@ internal static class QQMusicTintRegression
         run("QQ Music tint parked source stays hidden and master disable clears layers", ParkedSource);
         run("QQ Music tint shares exact animated fields with all applications", SharedFields);
         run("QQ Music tint avoids extra native reads for an unrelated global palette", NativeRead);
+        run("QQ Music frameless main window survives native style changes", FramelessMain);
+        run("QQ Music normal window remains themed while wallpaper surfaces pause", PausedWallpaper);
+        run("QQ Music normal window theme updates without system registry writes", PausedThemeUpdate);
     }
     private static void Assert(bool value, string message) { if (!value) throw new Exception(message); }
     private static void Pump()
@@ -175,6 +178,77 @@ internal static class QQMusicTintRegression
                 manager.Configure(new SurfaceAppearanceState(solid, new ExplorerAppearanceSettings(), Color.Coral, true)); manager.Tick(); Pump();
                 Assert(receiver.Colors[receiver.Colors.Count - 1] == 0, "Disabled QQ retained a theme");
             }
+        }
+    }
+
+    private sealed class FramelessFixture : NativeWindow, IDisposable
+    {
+        internal FramelessFixture()
+        {
+            CreateHandle(new CreateParams { ClassName = "STATIC", Style = unchecked((int)0x86000000),
+                ExStyle = 0x00200200, X = -18000, Y = -18000, Width = 600, Height = 400 });
+        }
+        public void Dispose() { DestroyHandle(); }
+    }
+    private static void FramelessMain()
+    {
+        using (var owner = new FramelessFixture())
+        using (var parent = new FramelessFixture())
+        {
+            Assert(SurfaceWindows.IsQQMainWindow(owner.Handle), "Real QQ frameless style was excluded for lacking standard caption/minimize bits");
+            foreach (long excluded in new[] { 0x00200280L, 0x08200200L })
+            {
+                Native.SetWindowLongPtr(owner.Handle, -20, new IntPtr(excluded));
+                Assert(!SurfaceWindows.IsQQMainWindow(owner.Handle), "Tool/no-activate popup accepted as main window: expected=" + excluded.ToString("X") + "; actual=" + Native.GetWindowLongPtr(owner.Handle, -20).ToInt64().ToString("X"));
+            }
+            Native.SetWindowLongPtr(owner.Handle, -20, new IntPtr(0x00200200));
+            Native.SetWindowLongPtr(owner.Handle, -8, parent.Handle);
+            Assert(!SurfaceWindows.IsQQMainWindow(owner.Handle), "Owned accessory accepted as main window");
+            Native.SetWindowLongPtr(owner.Handle, -8, IntPtr.Zero);
+            Native.SetWindowPos(owner.Handle, IntPtr.Zero, -18000, -18000, 120, 80, 0x14);
+            Assert(!SurfaceWindows.IsQQMainWindow(owner.Handle), "Small undecorated popup accepted as main window");
+        }
+    }
+    private static void PausedWallpaper()
+    {
+        using (var qq = new Fixture())
+        using (var word = new Fixture())
+        using (var receiver = new Fixture())
+        {
+            qq.Show(); word.Show();
+            var channel = new RendererTintChannel(p => receiver.Handle);
+            channel.SetTarget((uint)Process.GetCurrentProcess().Id);
+            using (var manager = new AppearanceSurfaces((h,s) => h == qq.Handle ? SurfaceKind.QQMusic : h == word.Handle ? SurfaceKind.Word : SurfaceKind.None, channel))
+            {
+                var theme = new ThemePreferences { Palette = ThemePalette.Spectrum };
+                manager.Configure(new SurfaceAppearanceState(theme, new ExplorerAppearanceSettings(), Color.Teal, true, true)); manager.Tick();
+                var layers = (Dictionary<IntPtr,TintSurface>)typeof(AppearanceSurfaces).GetField("surfaces", BindingFlags.Instance | BindingFlags.NonPublic).GetValue(manager);
+                Assert(layers.Count == 2, "Active surface fixture incomplete");
+                int frames = receiver.Frames.Count;
+                manager.Configure(new SurfaceAppearanceState(theme, new ExplorerAppearanceSettings(), Color.Teal, false, true)); manager.Tick(); Pump();
+                Assert(layers.Count == 1 && layers.ContainsKey(qq.Handle) && layers[qq.Handle].Field != null, "Pausing wallpaper removed QQ window theme or kept other applications");
+                Assert(receiver.Frames.Count == frames && receiver.Colors[receiver.Colors.Count - 1] == 0, "Paused desktop renderer retained a color field");
+                theme.Enabled = false;
+                manager.Configure(new SurfaceAppearanceState(theme, new ExplorerAppearanceSettings(), Color.Teal, false, true)); manager.Tick();
+                Assert(layers.Count == 0, "Master switch no longer clears QQ normal-window color");
+            }
+        }
+    }
+    private static void PausedThemeUpdate()
+    {
+        using (var surfaces = new AppearanceSurfaces((h,s) => SurfaceKind.None))
+        using (var samples = new ThemeSamples(() => null))
+        {
+            var context = (ThemeContext)FormatterServices.GetUninitializedObject(typeof(ThemeContext));
+            Action<string,object> set = (name,value) => typeof(ThemeContext).GetField(name, BindingFlags.Instance | BindingFlags.NonPublic).SetValue(context,value);
+            set("updateLock", new object()); set("enabled", true); set("wallpaperSessionActive", false);
+            set("samples", samples); set("surfaces", surfaces); set("explorerPreferences", new ExplorerAppearanceSettings());
+            set("officePreferences", new ThemePreferences()); set("palette", ThemePalette.Warm);
+            int writes = 0; set("applyRegistry", new Action<Color,bool?,bool,bool>((c,l,s,d) => { writes++; }));
+            bool ok = (bool)typeof(ThemeContext).GetMethod("UpdateColor", BindingFlags.Instance | BindingFlags.NonPublic).Invoke(context, new object[] { true });
+            var state = (SurfaceAppearanceState)typeof(AppearanceSurfaces).GetField("state", BindingFlags.Instance | BindingFlags.NonPublic).GetValue(surfaces);
+            Assert(ok && state != null && state.QQWindowActive && !state.Active && state.Accent == ThemePaletteColors.Resolve(ThemePalette.Warm, 0), "Paused QQ window never received its shared theme");
+            Assert(writes == 0, "QQ-only display changed Windows appearance after wallpaper pause");
         }
     }
 }
