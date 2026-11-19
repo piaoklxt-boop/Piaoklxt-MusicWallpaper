@@ -336,15 +336,21 @@ internal sealed class AccessibleTreeSnapshot
 		return found;
 	}
 
-    internal bool IsLyricsPage(Rectangle source)
+    internal bool IsLyricsPage(Rectangle source, bool allowRetracted = true)
     {
+        bool above = false, below = false;
         foreach (var node in nodes)
         {
             string identity = string.IsNullOrWhiteSpace(node.Description) ? node.Name : node.Description;
-            if (!node.Hidden && !node.Unavailable && node.Role == 43 &&
-                identity == "收起歌曲详情页" && source.IntersectsWith(node.Bounds)) return true;
+            if (node.Hidden || node.Unavailable || node.Role != 43 || identity != "收起歌曲详情页") continue;
+            var button = node.Bounds;
+            if (source.IntersectsWith(button)) return true;
+            // QQ slides both detail toolbars just outside opposite edges while lyrics stay visible.
+            if (!allowRetracted || button.Left < source.Left || button.Right > source.Right || button.Height <= 0) continue;
+            above |= button.Bottom <= source.Top && source.Top - button.Bottom <= button.Height;
+            below |= button.Top >= source.Bottom && button.Top - source.Bottom <= button.Height;
         }
-        return false;
+        return above && below;
     }
 
     // Only a visible lyrics-page control is a valid accent source. Location
@@ -352,7 +358,7 @@ internal sealed class AccessibleTreeSnapshot
     public bool TryGetLyricsPlaybackTarget(Rectangle source, out AccessibleNodeSnapshot target)
     {
         target = default;
-        if (!IsLyricsPage(source)) return false;
+        if (!IsLyricsPage(source, false)) return false;
         bool found = false;
         foreach (var node in nodes)
         {

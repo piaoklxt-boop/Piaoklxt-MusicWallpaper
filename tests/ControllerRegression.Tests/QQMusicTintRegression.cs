@@ -57,6 +57,13 @@ internal static class QQMusicTintRegression
         var button = new Rectangle(source.Left + 20, source.Top + 10, 30, 20);
         Func<string, bool, Rectangle, bool> matches = (name, hidden, bounds) =>
             new AccessibleTreeSnapshot(new[] { new AccessibleNodeSnapshot(name, "", "", 43, hidden, 1, bounds) }).IsLyricsPage(source);
+        var top = new AccessibleNodeSnapshot("", "收起歌曲详情页", "", 43, false, 1,
+            new Rectangle(source.Left + 20, source.Top - 38, 30, 30));
+        var bottom = new AccessibleNodeSnapshot("", "收起歌曲详情页", "", 43, false, 1,
+            new Rectangle(source.Left + 14, source.Bottom + 13, 50, 50));
+        var retracted = new AccessibleTreeSnapshot(new[] { top, bottom });
+        Assert(retracted.IsLyricsPage(source) && !retracted.IsLyricsPage(source, false), "Retracted detail toolbars lost or enabled for hit testing");
+        Assert(!new AccessibleTreeSnapshot(new[] { top }).IsLyricsPage(source), "One offscreen control confirmed a page");
         Assert(matches("收起歌曲详情页", false, button), "Parked lyrics page was excluded");
         Assert(!matches("播放", false, button) && !matches("收起歌曲详情页", true, button) &&
             !matches("收起歌曲详情页", false, new Rectangle(0, 0, 30, 20)), "Inactive detail page was accepted");
