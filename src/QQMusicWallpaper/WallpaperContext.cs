@@ -436,7 +436,7 @@ internal sealed class WallpaperContext : ApplicationContext
 		{
 			MessageBox.Show(
 				"Piaoklxt-MusicWallpaper v" + AppInfo.Version + "\n\n" +
-				L10n.Text("作者：", "Author: ") + "piaoklxt\n" +
+				L10n.Text("作者：", "Author: ") + "Piaoklxt\n" +
 				L10n.Text("邮箱：", "Email: ") + "piaoklxt@gmail.com\n\n" +
 				AppInfo.RepositoryUrl,
 				L10n.Text("关于作者", "About the author"),

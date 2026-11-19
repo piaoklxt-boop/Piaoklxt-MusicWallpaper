@@ -80,4 +80,4 @@ Piaoklxt-MusicWallpaper 主程序使用 [MIT 许可证](LICENSE)。便携包还�
 
 ## 关于作者
 
-piaoklxt — <piaoklxt@gmail.com>
+Piaoklxt — <piaoklxt@gmail.com>

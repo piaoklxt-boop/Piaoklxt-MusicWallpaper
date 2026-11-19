@@ -82,4 +82,4 @@ This is an independent community project. It is not affiliated with or endorsed 
 
 ## Author
 
-piaoklxt — <piaoklxt@gmail.com>
+Piaoklxt — <piaoklxt@gmail.com>
