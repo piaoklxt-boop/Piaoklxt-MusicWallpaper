@@ -336,19 +336,24 @@ internal sealed class AccessibleTreeSnapshot
 		return found;
 	}
 
+    internal bool IsLyricsPage(Rectangle source)
+    {
+        foreach (var node in nodes)
+        {
+            string identity = string.IsNullOrWhiteSpace(node.Description) ? node.Name : node.Description;
+            if (!node.Hidden && !node.Unavailable && node.Role == 43 &&
+                identity == "收起歌曲详情页" && source.IntersectsWith(node.Bounds)) return true;
+        }
+        return false;
+    }
+
     // Only a visible lyrics-page control is a valid accent source. Location
     // translates its live bounds into the captured frame; it never ranks buttons.
     public bool TryGetLyricsPlaybackTarget(Rectangle source, out AccessibleNodeSnapshot target)
     {
         target = default;
-        bool lyrics = false, found = false;
-        foreach (var node in nodes)
-        {
-            string identity = string.IsNullOrWhiteSpace(node.Description) ? node.Name : node.Description;
-            if (!node.Hidden && !node.Unavailable && node.Role == 43 &&
-                identity == "收起歌曲详情页" && source.IntersectsWith(node.Bounds)) lyrics = true;
-        }
-        if (!lyrics) return false;
+        if (!IsLyricsPage(source)) return false;
+        bool found = false;
         foreach (var node in nodes)
         {
             if (node.Hidden || node.Unavailable || (node.Role != 43 && node.Role != 44) ||

@@ -29,6 +29,7 @@ internal sealed class ControlPanelForm : Form
     private readonly CheckBox general = Check("GeneralApps", "其他普通应用窗口使用主题效果");
     private readonly TrackBar generalTint = Slider("GeneralTint", 0, 45);
     private readonly CheckBox qqMusic = Check("QQMusic", "QQ 音乐跟随统一主题配色");
+    private readonly CheckBox lyricsOnly = Check("LyricsOnly", "仅在歌词界面配色");
     private readonly TrackBar qqMusicTint = Slider("QQMusicTint", 0, 45);
     private readonly CheckBox taskbarColors = Check("TaskbarColors", "任务栏叠加主题配色（含炫彩与渐变）");
     private readonly CheckBox taskbar = Check("TaskbarAcrylic", "任务栏使用亚克力");
@@ -53,7 +54,23 @@ internal sealed class ControlPanelForm : Form
         Font = new Font("Microsoft YaHei UI", 9F);
         AutoScaleMode = AutoScaleMode.Dpi;
         AutoScaleDimensions = new SizeF(96, 96);
-        ClientSize = new Size(760, 660);
+        ClientSize = new Size(870, 660);
+        tabs.Alignment = TabAlignment.Left;
+        tabs.SizeMode = TabSizeMode.Fixed;
+        tabs.ItemSize = new Size(42, 146);
+        tabs.DrawMode = TabDrawMode.OwnerDrawFixed;
+        tabs.DrawItem += (sender, e) =>
+        {
+            bool selected = e.Index == tabs.SelectedIndex;
+            Color background = selected ? Color.FromArgb(0, 101, 96) : SystemColors.Control;
+            using (var brush = new SolidBrush(background)) e.Graphics.FillRectangle(brush, e.Bounds);
+            TextRenderer.DrawText(e.Graphics, tabs.TabPages[e.Index].Text, tabs.Font,
+                Rectangle.Inflate(e.Bounds, -8, 0), selected ? Color.White : SystemColors.ControlText,
+                TextFormatFlags.VerticalCenter | TextFormatFlags.Left | TextFormatFlags.EndEllipsis);
+            if (tabs.Focused && selected) e.DrawFocusRectangle();
+        };
+        tabs.FontChanged += delegate { tabs.ItemSize = new Size(Math.Max(42, tabs.Font.Height + 14),
+            Math.Max(146, TextRenderer.MeasureText("Microsoft Office", tabs.Font).Width + 26)); };
         MinimumSize = new Size(660, 570);
         StartPosition = FormStartPosition.CenterScreen;
         ShowIcon = false;
@@ -89,9 +106,9 @@ internal sealed class ControlPanelForm : Form
         tabs.TabPages.Add(generalPage.Item1);
         tabs.TabPages.Add(qqPage.Item1);
         Add(qqPage.Item2, qqMusic);
-        Add(qqPage.Item2, Hint("跟随“主题配色”页的单色、暖色炫彩、冷色炫彩、全色炫彩、渐变及配色明暗，与其他应用共用同一套颜色动画。"));
+        Add(qqPage.Item2, lyricsOnly);
         Add(qqPage.Item2, SliderRow("颜色强度", qqMusicTint, "%"));
-        Add(qqPage.Item2, Hint("显示色层覆盖整个音乐画面，包括封面与文字；不会修改 QQ 音乐皮肤或控件属性。暂停壁纸后，QQ 音乐普通窗口仍保留配色；关闭主题配色或此开关后恢复原画面。"));
+        Add(qqPage.Item2, Hint("开启后，主页、歌单与设置页保留原皮肤。此范围同时用于普通窗口和桌面壁纸。"));
         var g = generalPage.Item2;
         Add(g, general);
         Add(g, Hint("默认覆盖浏览器、编辑器等普通应用主窗口，使用相同的单色、渐变或炫彩及浅色／深色效果。"));
@@ -170,7 +187,7 @@ internal sealed class ControlPanelForm : Form
         Controls.Add(root);
         AcceptButton = apply;
         CancelButton = close;
-        foreach (var c in new[] { follow, shell, brightness, dark, explorerEnabled, sidebar, files, taskbar, extendBottom, word, excel, powerpoint, officeInterface, officeContent, general, taskbarColors, folderSizes, qqMusic }) c.CheckedChanged += delegate { MarkDirty(); };
+        foreach (var c in new[] { follow, shell, brightness, dark, explorerEnabled, sidebar, files, taskbar, extendBottom, word, excel, powerpoint, officeInterface, officeContent, general, taskbarColors, folderSizes, qqMusic, lyricsOnly }) c.CheckedChanged += delegate { MarkDirty(); };
         foreach (var c in new[] { transparency, gray, headerTint, taskbarTransparency, edgeDepth, officeTint, generalTint, qqMusicTint }) c.ValueChanged += delegate { MarkDirty(); };
         palette.SelectedIndexChanged += delegate { UpdatePreview(); MarkDirty(); };
         tone.SelectedIndexChanged += delegate { UpdatePreview(); MarkDirty(); };
@@ -231,7 +248,7 @@ internal sealed class ControlPanelForm : Form
         palette.SelectedIndex = (int)theme.Palette;
         tone.SelectedIndex = (int)theme.Tone;
         general.Checked = theme.GeneralApps; generalTint.Value = theme.GeneralTint; taskbarColors.Checked = theme.TaskbarColors;
-        qqMusic.Checked = theme.QQMusic; qqMusicTint.Value = theme.QQMusicTint;
+        lyricsOnly.Checked = theme.LyricsOnly; qqMusic.Checked = theme.QQMusic; qqMusicTint.Value = theme.QQMusicTint;
         UpdatePreview();
         word.Checked = theme.Word; excel.Checked = theme.Excel; powerpoint.Checked = theme.PowerPoint;
         officeInterface.Checked = theme.OfficeInterface; officeContent.Checked = theme.OfficeContent;
@@ -248,7 +265,7 @@ internal sealed class ControlPanelForm : Form
         brightness.Enabled = follow.Checked;
         generalTint.Enabled = follow.Checked && general.Checked;
         qqMusic.Enabled = follow.Checked;
-        qqMusicTint.Enabled = follow.Checked && qqMusic.Checked;
+        lyricsOnly.Enabled = qqMusicTint.Enabled = follow.Checked && qqMusic.Checked;
         word.Enabled = excel.Enabled = powerpoint.Enabled = officeInterface.Enabled = officeContent.Enabled = follow.Checked;
         officeTint.Enabled = follow.Checked && (officeInterface.Checked || officeContent.Checked);
         taskbarTransparency.Enabled = taskbar.Checked || (follow.Checked && taskbarColors.Checked); edgeDepth.Enabled = extendBottom.Checked;
@@ -280,11 +297,11 @@ internal sealed class ControlPanelForm : Form
             ";tint=" + headerTint.Value + ";follow=" + follow.Checked + ";shell=" + shell.Checked +
             ";brightness=" + brightness.Checked + ";dark=" + dark.Checked + ";palette=" + palette.SelectedIndex +
             ";tone=" + tone.SelectedIndex + ";general=" + general.Checked + ";generalTint=" + generalTint.Value + ";taskbarColors=" + taskbarColors.Checked +
-            ";qqMusic=" + qqMusic.Checked + ";qqMusicTint=" + qqMusicTint.Value +
+            ";qqMusic=" + qqMusic.Checked + ";lyricsOnly=" + lyricsOnly.Checked + ";qqMusicTint=" + qqMusicTint.Value +
             ";taskbar=" + taskbar.Checked + ";taskbarTransparency=" + taskbarTransparency.Value + ";edge=" + extendBottom.Checked + ";depth=" + edgeDepth.Value;
     }
     internal ExplorerAppearanceSettings ReadExplorer() { return new ExplorerAppearanceSettings { FolderSizes = folderSizes.Checked, Enabled = explorerEnabled.Checked, Transparency = transparency.Value, TintGray = gray.Value, SidebarAcrylic = sidebar.Checked, FileAreaAcrylic = files.Checked, HeaderStyle = (ExplorerHeaderStyle)header.SelectedIndex, HeaderTint = headerTint.Value, TaskbarAcrylic = taskbar.Checked, TaskbarTransparency = taskbarTransparency.Value, ExtendBottom = extendBottom.Checked, EdgeDepth = edgeDepth.Value }; }
-    internal ThemePreferences ReadTheme() { return new ThemePreferences { Enabled = follow.Checked, ColorizeShell = shell.Checked, MatchBrightness = brightness.Checked, DarkApps = dark.Checked, Palette = (ThemePalette)palette.SelectedIndex, Tone = (ThemeTone)tone.SelectedIndex, GeneralApps = general.Checked, GeneralTint = generalTint.Value, QQMusic = qqMusic.Checked, QQMusicTint = qqMusicTint.Value, TaskbarColors = taskbarColors.Checked, Word = word.Checked, Excel = excel.Checked, PowerPoint = powerpoint.Checked, OfficeInterface = officeInterface.Checked, OfficeContent = officeContent.Checked, OfficeTint = officeTint.Value }; }
+    internal ThemePreferences ReadTheme() { return new ThemePreferences { Enabled = follow.Checked, ColorizeShell = shell.Checked, MatchBrightness = brightness.Checked, DarkApps = dark.Checked, Palette = (ThemePalette)palette.SelectedIndex, Tone = (ThemeTone)tone.SelectedIndex, GeneralApps = general.Checked, GeneralTint = generalTint.Value, QQMusic = qqMusic.Checked, LyricsOnly = lyricsOnly.Checked, QQMusicTint = qqMusicTint.Value, TaskbarColors = taskbarColors.Checked, Word = word.Checked, Excel = excel.Checked, PowerPoint = powerpoint.Checked, OfficeInterface = officeInterface.Checked, OfficeContent = officeContent.Checked, OfficeTint = officeTint.Value }; }
     private void Apply()
     {
         if (applying || ApplyRequested == null) return;

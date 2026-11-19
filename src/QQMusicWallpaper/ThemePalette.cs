@@ -11,9 +11,15 @@ internal static class ThemePaletteColors
     internal static Color ApplyTone(Color color, ThemeTone tone)
     {
         if (color.IsEmpty || tone == ThemeTone.Original) return color;
-        double keep = tone == ThemeTone.Light ? .48 : .42;
-        double background = tone == ThemeTone.Light ? 255 * (1 - keep) : 0;
-        return Color.FromArgb((int)(color.R * keep + background), (int)(color.G * keep + background), (int)(color.B * keep + background));
+        if (tone == ThemeTone.Light)
+        {
+            int peak = Math.Max(color.R, Math.Max(color.G, color.B));
+            double gain = peak == 0 ? 1 : 1 + .45 * (255 - peak) / 255;
+            return Color.FromArgb((int)Math.Round(color.R * gain * .88 + 30.6),
+                (int)Math.Round(color.G * gain * .88 + 30.6), (int)Math.Round(color.B * gain * .88 + 30.6));
+        }
+        double keep = .42;
+        return Color.FromArgb((int)(color.R * keep), (int)(color.G * keep), (int)(color.B * keep));
     }
 
     internal static Bitmap CreateField(ThemePalette palette, double seconds, Color accent, ThemeTone tone)

@@ -1,0 +1,70 @@
+using System;
+using System.Diagnostics;
+using System.Drawing;
+using System.Threading;
+
+namespace QQMusicWallpaper;
+
+// The UI thread only reads the last confirmed page. Slow/stale scans expire
+// and a window change invalidates a pending result, including A -> B -> A.
+internal sealed class LyricsPageProbe
+{
+    private readonly Stopwatch clock = Stopwatch.StartNew();
+    private readonly object gate = new object();
+    private readonly Func<IntPtr, bool> read;
+    private IntPtr source;
+    private int generation;
+    private bool busy, lyrics;
+    private long next, expires;
+
+    internal LyricsPageProbe() : this(ReadPage) { }
+    internal LyricsPageProbe(Func<IntPtr, bool> read) { this.read = read; }
+
+    private static bool ReadPage(IntPtr window)
+    {
+        using var dpi = new SurfaceDpiScope();
+        uint pid;
+        Native.GetWindowThreadProcessId(window, out pid);
+        if (!ProcessIdentity.Matches(pid, "QQMusic") || !Native.GetWindowRect(window, out var bounds)) return false;
+        var snapshot = QQMusicAccessibility.CaptureSnapshot(window);
+        Native.GetWindowThreadProcessId(window, out uint after);
+        return pid == after && snapshot.IsLyricsPage(Rectangle.FromLTRB(bounds.Left, bounds.Top, bounds.Right, bounds.Bottom));
+    }
+
+    internal bool Check(IntPtr window)
+    {
+        lock (gate)
+        {
+            if (source != window)
+            {
+                source = window;
+                generation++;
+                lyrics = false;
+                next = 0;
+            }
+            if (window == IntPtr.Zero) return false;
+            long now = clock.ElapsedMilliseconds;
+            if (!busy && now >= next)
+            {
+                busy = true;
+                next = now + 1000;
+                int epoch = generation;
+                ThreadPool.QueueUserWorkItem(_ =>
+                {
+                    bool result = false;
+                    try { result = read(window); }
+                    catch (Exception) { /* A closed or inaccessible player has no confirmed page. */ }
+                    finally
+                    {
+                        lock (gate)
+                        {
+                            if (epoch == generation) { lyrics = result; expires = now + 2200; }
+                            busy = false;
+                        }
+                    }
+                });
+            }
+            return lyrics && now < expires;
+        }
+    }
+}

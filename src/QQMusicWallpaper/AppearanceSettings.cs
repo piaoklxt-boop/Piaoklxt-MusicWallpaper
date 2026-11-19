@@ -17,6 +17,7 @@ internal sealed class ThemePreferences
     public bool GeneralApps = true;
     public int GeneralTint = 22;
     public bool QQMusic = true;
+    public bool LyricsOnly = true;
     public int QQMusicTint = 22;
     public bool TaskbarColors = true;
     public bool Word = true;
@@ -40,6 +41,7 @@ internal sealed class ThemePreferences
         value.GeneralApps = AppearanceIni.ReadInt(text, "GeneralApps", 1, 0, 1) == 1;
         value.GeneralTint = AppearanceIni.ReadInt(text, "GeneralTint", 22, 0, 45);
         value.QQMusic = AppearanceIni.ReadInt(text, "QQMusic", 1, 0, 1) == 1;
+        value.LyricsOnly = AppearanceIni.ReadInt(text, "LyricsOnly", 1, 0, 1) == 1;
         value.QQMusicTint = AppearanceIni.ReadInt(text, "QQMusicTint", 22, 0, 45);
         value.TaskbarColors = AppearanceIni.ReadInt(text, "TaskbarColors", 1, 0, 1) == 1;
         value.Word = AppearanceIni.ReadInt(text, "Word", 1, 0, 1) == 1;
@@ -59,7 +61,7 @@ internal sealed class ThemePreferences
             "\nPowerPoint=" + (PowerPoint ? 1 : 0) + "\nOfficeInterface=" + (OfficeInterface ? 1 : 0) +
             "\nOfficeContent=" + (OfficeContent ? 1 : 0) + "\nOfficeTint=" + Math.Max(0, Math.Min(45, OfficeTint)) +
             "\nTone=" + (int)Tone + "\nGeneralApps=" + (GeneralApps ? 1 : 0) + "\nGeneralTint=" + Math.Max(0, Math.Min(45, GeneralTint)) +
-            "\nQQMusic=" + (QQMusic ? 1 : 0) + "\nQQMusicTint=" + Math.Max(0, Math.Min(45, QQMusicTint)) +
+            "\nLyricsOnly=" + (LyricsOnly ? 1 : 0) + "\nQQMusic=" + (QQMusic ? 1 : 0) + "\nQQMusicTint=" + Math.Max(0, Math.Min(45, QQMusicTint)) +
             "\nTaskbarColors=" + (TaskbarColors ? 1 : 0) + "\n";
     }
 

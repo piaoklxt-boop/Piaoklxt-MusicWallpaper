@@ -37,6 +37,7 @@ internal sealed class AppearanceSurfaces : IDisposable
     private volatile SurfaceAppearanceState state;
     private SurfaceAppearanceState previous;
     private double nextDiscovery;
+    private readonly LyricsPageProbe lyricsPage;
     private DateTime nextErrorLog;
     private Bitmap field;
     private readonly Func<IntPtr, SurfaceAppearanceState, SurfaceKind> identify;
@@ -45,9 +46,10 @@ internal sealed class AppearanceSurfaces : IDisposable
 
     internal AppearanceSurfaces() : this(SurfaceWindows.Identify) { }
 
-    internal AppearanceSurfaces(Func<IntPtr, SurfaceAppearanceState, SurfaceKind> identify, RendererTintChannel tint = null)
+    internal AppearanceSurfaces(Func<IntPtr, SurfaceAppearanceState, SurfaceKind> identify, RendererTintChannel tint = null, LyricsPageProbe lyricsPage = null)
     {
         this.identify = identify;
+        this.lyricsPage = lyricsPage ?? new LyricsPageProbe();
         this.tint = tint ?? RendererAppearance.Tint;
         motion = new SurfaceMotionEvents(OnMotion);
         timer = new System.Windows.Forms.Timer { Interval = 66 };
@@ -93,17 +95,27 @@ internal sealed class AppearanceSurfaces : IDisposable
         }
         var remove = new List<IntPtr>();
         bool flowing = ThemePaletteColors.IsFlowing(current.Theme.Palette);
-        bool qqEnabled = current.QQWindowActive;
-        bool needsField = (current.Active && qqEnabled) || surfaces.Count > 0;
+        IntPtr lyricsWindow = IntPtr.Zero;
+        int qqSources = 0;
+        foreach (var pair in surfaces)
+        {
+            if (pair.Value.Kind != SurfaceKind.QQMusic) continue;
+            qqSources++;
+            lyricsWindow = pair.Key;
+        }
+        bool checkPage = current.QQWindowActive && current.Theme.LyricsOnly && qqSources == 1;
+        bool lyricsVisible = lyricsPage.Check(checkPage ? lyricsWindow : IntPtr.Zero);
+        bool qqEnabled = current.QQWindowActive && (!current.Theme.LyricsOnly || lyricsVisible);
+        bool needsField = qqEnabled || surfaces.Count > qqSources;
         if (flowing && needsField)
         {
             Bitmap old = field;
             field = ThemePaletteColors.CreateField(current.Theme.Palette, seconds, current.Accent, current.Theme.Tone);
-            foreach (var surface in surfaces.Values) surface.Field = field;
+            foreach (var surface in surfaces.Values) surface.Field = surface.Kind == SurfaceKind.QQMusic && !qqEnabled ? null : field;
             if (old != null) old.Dispose();
         }
         if (current.Active && qqEnabled && flowing) tint.ApplyField(field, current.Theme.QQMusicTint);
-        else tint.Apply(QQMusicTint.Resolve(current.Theme, current.Accent, current.Active));
+        else tint.Apply(QQMusicTint.Resolve(current.Theme, current.Accent, current.Active && qqEnabled));
         foreach (var pair in surfaces)
         {
             IntPtr hwnd = pair.Key;
@@ -198,6 +210,7 @@ internal sealed class AppearanceSurfaces : IDisposable
 
     private void Clear()
     {
+        lyricsPage.Check(IntPtr.Zero);
         tint.Apply(0);
         foreach (var value in surfaces.Values) value.Dispose();
         surfaces.Clear();

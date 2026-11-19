@@ -18,6 +18,9 @@ internal static class QQMusicTintRegression
     internal static void Register(Action<string, Action> run)
     {
         run("QQ Music tint follows shared solid color and tone without feedback", ColorPolicy);
+        run("lyrics scope identifies only a visible song detail control in source bounds", PageMarker);
+        run("light tone retains vivid channel contrast", LightContrast);
+        run("QQ renderer clears its field after leaving lyrics", LyricsScope);
         run("QQ Music tint panel persists independent switch and bounded strength", Settings);
         run("QQ Music tint renderer channel coalesces and replays after replacement", Channel);
         run("QQ Music tint parked source stays hidden and master disable clears layers", ParkedSource);
@@ -48,22 +51,72 @@ internal static class QQMusicTintRegression
         Assert(QQMusicTint.Resolve(new ThemePreferences { QQMusicTint = -1 }, native, true) == 0, "Negative strength accepted");
         Assert(PlaybackAccent.LastSampledColor == before, "Displayed color fed back into native property cache");
     }
+    private static void PageMarker()
+    {
+        var source = new Rectangle(-18000, -100, 360, 240);
+        var button = new Rectangle(source.Left + 20, source.Top + 10, 30, 20);
+        Func<string, bool, Rectangle, bool> matches = (name, hidden, bounds) =>
+            new AccessibleTreeSnapshot(new[] { new AccessibleNodeSnapshot(name, "", "", 43, hidden, 1, bounds) }).IsLyricsPage(source);
+        Assert(matches("收起歌曲详情页", false, button), "Parked lyrics page was excluded");
+        Assert(!matches("播放", false, button) && !matches("收起歌曲详情页", true, button) &&
+            !matches("收起歌曲详情页", false, new Rectangle(0, 0, 30, 20)), "Inactive detail page was accepted");
+    }
+
+    private static void LightContrast()
+    {
+        foreach (var color in new[] { Color.Red, Color.FromArgb(219, 90, 32), Color.FromArgb(40, 125, 215) })
+        {
+            Color light = ThemePaletteColors.ApplyTone(color, ThemeTone.Light);
+            Assert(light.GetBrightness() > color.GetBrightness(), "Light mode failed to brighten color");
+            Assert(Math.Abs(light.R - light.B) >= .85 * Math.Abs(color.R - color.B), "Light mode washed out channel contrast");
+        }
+    }
+
+    private static void LyricsScope()
+    {
+        using (var qq = new Fixture())
+        using (var receiver = new Fixture())
+        {
+            qq.Show();
+            int page = 0;
+            var probe = new LyricsPageProbe(window => Interlocked.CompareExchange(ref page, 0, 0) == 1);
+            var channel = new RendererTintChannel(p => receiver.Handle);
+            channel.SetTarget((uint)Process.GetCurrentProcess().Id);
+            using (var manager = new AppearanceSurfaces((h,s) => h == qq.Handle ? SurfaceKind.QQMusic : SurfaceKind.None, channel, probe))
+            {
+                var theme = new ThemePreferences { Palette = ThemePalette.Warm };
+                manager.Configure(new SurfaceAppearanceState(theme, new ExplorerAppearanceSettings(), Color.Teal, true));
+                manager.Tick(); Pump();
+                Assert(receiver.Frames.Count == 0, "Unknown page received a field");
+                Interlocked.Exchange(ref page, 1);
+                var watch = Stopwatch.StartNew();
+                while (receiver.Frames.Count == 0 && watch.ElapsedMilliseconds < 3500) { manager.Tick(); Pump(); }
+                Assert(receiver.Frames.Count > 0, "Confirmed lyrics did not receive field");
+                receiver.Colors.Clear();
+                Interlocked.Exchange(ref page, 0);
+                watch.Restart();
+                while (!receiver.Colors.Contains(0) && watch.ElapsedMilliseconds < 3500) { manager.Tick(); Pump(); }
+                Assert(receiver.Colors.Contains(0), "Leaving lyrics did not clear the mirror");
+            }
+        }
+    }
     private static void Settings()
     {
         string path = Path.Combine(Path.GetTempPath(), Guid.NewGuid().ToString("N") + ".ini");
         try
         {
             File.WriteAllText(path, "Palette=4\n");
-            Assert(ThemePreferences.Load(path).QQMusic && ThemePreferences.Load(path).QQMusicTint == 22, "Upgrade defaults lost");
+            Assert(ThemePreferences.Load(path).LyricsOnly && ThemePreferences.Load(path).QQMusic && ThemePreferences.Load(path).QQMusicTint == 22, "Upgrade defaults lost");
             using (var panel = new ControlPanelForm(new ThemePreferences(), new ExplorerAppearanceSettings()))
             {
                 var check = (CheckBox)panel.Controls.Find("QQMusic", true)[0];
                 var slider = (TrackBar)panel.Controls.Find("QQMusicTint", true)[0];
+                ((CheckBox)panel.Controls.Find("LyricsOnly", true)[0]).Checked = false;
                 check.Checked = false; slider.Value = 31;
                 Assert(!slider.Enabled, "Disabled QQ tint slider remains enabled");
                 File.WriteAllText(path, panel.ReadTheme().Serialize());
                 var saved = ThemePreferences.Load(path);
-                Assert(!saved.QQMusic && saved.QQMusicTint == 31 && saved.GeneralApps, "Settings mixed QQ and general coverage");
+                Assert(!saved.LyricsOnly && !saved.QQMusic && saved.QQMusicTint == 31 && saved.GeneralApps, "Settings mixed QQ and general coverage");
             }
             File.WriteAllText(path, "QQMusicTint=999\n");
             Assert(ThemePreferences.Load(path).QQMusicTint == 45, "Malformed strength escaped clamp");
@@ -116,7 +169,7 @@ internal static class QQMusicTintRegression
         {
             owner.Show();
             Assert(!AppearanceSurfaces.IntersectsDisplay(owner.Bounds), "Fixture must remain outside all displays");
-            var theme = new ThemePreferences { Palette = ThemePalette.Spectrum };
+            var theme = new ThemePreferences { Palette = ThemePalette.Spectrum, LyricsOnly = false };
             manager.Configure(new SurfaceAppearanceState(theme, new ExplorerAppearanceSettings(), Color.Red, true)); manager.Tick();
             var layers = (Dictionary<IntPtr,TintSurface>)typeof(AppearanceSurfaces).GetField("surfaces", BindingFlags.NonPublic | BindingFlags.Instance).GetValue(manager);
             Assert(layers.Count == 1 && !layers[owner.Handle].Visible, "Parked source added a redundant visible layer");
@@ -156,7 +209,7 @@ internal static class QQMusicTintRegression
                 foreach (var palette in new[] { ThemePalette.Warm, ThemePalette.Cool, ThemePalette.Spectrum, ThemePalette.MonochromeGradient })
                 foreach (ThemeTone tone in Enum.GetValues(typeof(ThemeTone)))
                 {
-                    var theme = new ThemePreferences { Palette = palette, Tone = tone, QQMusicTint = 31 };
+                    var theme = new ThemePreferences { Palette = palette, Tone = tone, QQMusicTint = 31, LyricsOnly = false };
                     manager.Configure(new SurfaceAppearanceState(theme, new ExplorerAppearanceSettings(), Color.Teal, true)); manager.Tick();
                     var field = (Bitmap)typeof(AppearanceSurfaces).GetField("field", BindingFlags.Instance | BindingFlags.NonPublic).GetValue(manager);
                     Assert(receiver.Frames.Count > 0, "Flowing palette delivered no renderer field");
@@ -171,7 +224,7 @@ internal static class QQMusicTintRegression
                     }
                     Assert(colors.Count > 100, "Flowing theme collapsed to one representative color");
                 }
-                var solid = new ThemePreferences { Tone = ThemeTone.Light };
+                var solid = new ThemePreferences { Tone = ThemeTone.Light, LyricsOnly = false };
                 manager.Configure(new SurfaceAppearanceState(solid, new ExplorerAppearanceSettings(), Color.Coral, true)); manager.Tick(); Pump();
                 Assert(receiver.Colors[receiver.Colors.Count - 1] == QQMusicTint.Resolve(solid, Color.Coral, true), "Field survived transition to solid theme");
                 solid.QQMusic = false;
@@ -220,7 +273,7 @@ internal static class QQMusicTintRegression
             channel.SetTarget((uint)Process.GetCurrentProcess().Id);
             using (var manager = new AppearanceSurfaces((h,s) => h == qq.Handle ? SurfaceKind.QQMusic : h == word.Handle ? SurfaceKind.Word : SurfaceKind.None, channel))
             {
-                var theme = new ThemePreferences { Palette = ThemePalette.Spectrum };
+                var theme = new ThemePreferences { Palette = ThemePalette.Spectrum, LyricsOnly = false };
                 manager.Configure(new SurfaceAppearanceState(theme, new ExplorerAppearanceSettings(), Color.Teal, true, true)); manager.Tick();
                 var layers = (Dictionary<IntPtr,TintSurface>)typeof(AppearanceSurfaces).GetField("surfaces", BindingFlags.Instance | BindingFlags.NonPublic).GetValue(manager);
                 Assert(layers.Count == 2, "Active surface fixture incomplete");
