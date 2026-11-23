@@ -33,7 +33,7 @@ internal static class MediaSessionCommands
         }
         throw new NotSupportedException();
     }
-    private static object Session()
+    private static object Session(WallpaperPlayer player)
     {
         Type managerType = WinType(Prefix + "Manager");
         Type sessionType = WinType(Prefix);
@@ -42,7 +42,7 @@ internal static class MediaSessionCommands
         object selected = null;
         foreach (object session in (IEnumerable)Call(manager, managerType, "GetSessions"))
         {
-            if (!string.Equals((string)Property(session, sessionType, "SourceAppUserModelId"), "Tencent.QQMusic", StringComparison.Ordinal)) continue;
+            if (!string.Equals((string)Property(session, sessionType, "SourceAppUserModelId"), player == WallpaperPlayer.NetEase ? "cloudmusic.exe" : "Tencent.QQMusic", StringComparison.OrdinalIgnoreCase)) continue;
             if (selected != null) return null; // Never select a different/current player or guess among duplicates.
             selected = session;
         }
@@ -50,17 +50,25 @@ internal static class MediaSessionCommands
     }
     internal static string ReadPlaybackState()
     {
-        object session = Session(); if (session == null) return "Unavailable";
+        return ReadPlaybackState(WallpaperPlayer.QQMusic);
+    }
+    internal static string ReadPlaybackState(WallpaperPlayer player)
+    {
+        object session = Session(player); if (session == null) return "Unavailable";
         object info = Call(session, WinType(Prefix), "GetPlaybackInfo");
         return Property(info, WinType(Prefix + "PlaybackInfo"), "PlaybackStatus").ToString();
     }
     internal static DirectActionResult Execute(uint processId, MediaSessionCommand command, long positionTicks)
     {
+        return Execute(WallpaperPlayer.QQMusic, processId, command, positionTicks);
+    }
+    internal static DirectActionResult Execute(WallpaperPlayer player, uint processId, MediaSessionCommand command, long positionTicks)
+    {
         bool attempted = false;
         try
         {
-            if (!UniquePlayer(processId)) return DirectActionResult.Rejected;
-            object session = Session(); if (session == null) return DirectActionResult.Unsupported;
+            if (!UniquePlayer(player, processId)) return DirectActionResult.Rejected;
+            object session = Session(player); if (session == null) return DirectActionResult.Unsupported;
             Type sessionType = WinType(Prefix);
             object info = Call(session, sessionType, "GetPlaybackInfo");
             object controls = Property(info, WinType(Prefix + "PlaybackInfo"), "Controls");
@@ -76,7 +84,7 @@ internal static class MediaSessionCommands
                 default: return DirectActionResult.Unsupported;
             }
             if (!(bool)Property(controls, WinType(Prefix + "PlaybackControls"), capability)) return DirectActionResult.Unsupported;
-            if (!UniquePlayer(processId)) return DirectActionResult.Rejected;
+            if (!UniquePlayer(player, processId)) return DirectActionResult.Rejected;
             if (command == MediaSessionCommand.Seek && positionTicks < 0) return DirectActionResult.Rejected;
             attempted = true;
             object operation = Call(session, sessionType, method, command == MediaSessionCommand.Seek ? new object[] { positionTicks } : new object[0]);
@@ -89,10 +97,12 @@ internal static class MediaSessionCommands
             return attempted ? DirectActionResult.Uncertain : DirectActionResult.Unsupported;
         }
     }
-    private static bool UniquePlayer(uint processId)
+    private static bool UniquePlayer(WallpaperPlayer player, uint processId)
     {
+        if (player == WallpaperPlayer.NetEase)
+            return processId != 0 && PlayerWindows.IsNetEase(PlayerWindows.NetEaseMain(), processId);
         var players = Process.GetProcessesByName("QQMusic");
         try { return players.Length == 1 && players[0].Id == processId && !players[0].HasExited; }
-        finally { foreach (var player in players) player.Dispose(); }
+        finally { foreach (var process in players) process.Dispose(); }
     }
 }

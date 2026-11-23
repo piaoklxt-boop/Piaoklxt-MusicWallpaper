@@ -18,8 +18,11 @@ internal sealed class SurfaceAppearanceState
     internal readonly Color Accent;
     internal readonly bool Active;
     internal readonly bool QQWindowActive;
-    internal SurfaceAppearanceState(ThemePreferences theme, ExplorerAppearanceSettings explorer, Color accent, bool active, bool qqWindowActive = false)
+    internal readonly WallpaperPlayer Player;
+    internal readonly NetEaseMonitor NetEase;
+    internal SurfaceAppearanceState(ThemePreferences theme, ExplorerAppearanceSettings explorer, Color accent, bool active, bool qqWindowActive = false, WallpaperPlayer player = WallpaperPlayer.QQMusic, NetEaseMonitor netEase = null)
     {
+        Player = player; NetEase = netEase;
         Theme = theme.Copy(); Explorer = explorer.Copy(); Accent = accent; Active = active && theme.Enabled;
         QQWindowActive = (active || qqWindowActive) && theme.Enabled && theme.QQMusic && theme.QQMusicTint > 0;
     }
@@ -103,9 +106,12 @@ internal sealed class AppearanceSurfaces : IDisposable
             qqSources++;
             lyricsWindow = pair.Key;
         }
-        bool checkPage = current.QQWindowActive && current.Theme.LyricsOnly && qqSources == 1;
-        bool lyricsVisible = lyricsPage.Check(checkPage ? lyricsWindow : IntPtr.Zero);
-        bool qqEnabled = current.QQWindowActive && (!current.Theme.LyricsOnly || lyricsVisible);
+        bool scopeLyrics = current.Theme.LyricsOnly || current.Player == WallpaperPlayer.NetEase;
+        bool checkPage = current.QQWindowActive && scopeLyrics && qqSources == 1;
+        bool lyricsVisible = current.Player == WallpaperPlayer.NetEase
+            ? checkPage && current.NetEase?.Latest(lyricsWindow)?.IsLyrics == true
+            : lyricsPage.Check(checkPage ? lyricsWindow : IntPtr.Zero);
+        bool qqEnabled = current.QQWindowActive && (!scopeLyrics || lyricsVisible);
         bool needsField = qqEnabled || surfaces.Count > qqSources;
         if (flowing && needsField)
         {
@@ -280,12 +286,14 @@ internal static class SurfaceWindows
     {
         string name = ClassName(hwnd), process;
         SurfaceKind kind;
+        if (name == "OrpheusBrowserHost" && PlayerWindows.IsNetEase(hwnd, 0))
+            return state.Player == WallpaperPlayer.NetEase && state.QQWindowActive ? SurfaceKind.QQMusic : SurfaceKind.None;
         if (name == "TXGuiFoundation")
         {
             uint owner; Native.GetWindowThreadProcessId(hwnd, out owner);
             if (ProcessIdentity.Matches(owner, "QQMusic"))
             {
-                return IsQQMainWindow(hwnd) && state.QQWindowActive ? SurfaceKind.QQMusic : SurfaceKind.None;
+                return state.Player == WallpaperPlayer.QQMusic && IsQQMainWindow(hwnd) && state.QQWindowActive ? SurfaceKind.QQMusic : SurfaceKind.None;
             }
         }
         bool content = state.Theme.OfficeTint > 0 && (state.Theme.OfficeInterface || state.Theme.OfficeContent);
@@ -339,6 +347,7 @@ internal static class SurfaceWindows
             {
                 string processName = process.ProcessName;
                 return !processName.Equals("QQMusic", StringComparison.OrdinalIgnoreCase) &&
+                    !processName.Equals("cloudmusic", StringComparison.OrdinalIgnoreCase) &&
                     !processName.StartsWith("Piaoklxt-MusicWallpaper", StringComparison.OrdinalIgnoreCase) &&
                     !processName.Equals("explorer", StringComparison.OrdinalIgnoreCase) &&
                     !processName.Equals("SearchHost", StringComparison.OrdinalIgnoreCase) &&

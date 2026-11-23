@@ -91,6 +91,11 @@ internal sealed class DesktopIconCache : IDisposable
 		RequestRefresh(Interlocked.CompareExchange(ref target, IntPtr.Zero, IntPtr.Zero));
 	}
 
+	internal bool ProtectsPoint(Point point)
+	{
+		return ProtectsPoint(Interlocked.CompareExchange(ref target, IntPtr.Zero, IntPtr.Zero), point);
+	}
+
 	internal bool ProtectsPoint(IntPtr window, Point point)
 	{
 		Snapshot current = snapshot;

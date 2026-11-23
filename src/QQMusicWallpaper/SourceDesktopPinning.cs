@@ -22,7 +22,7 @@ internal sealed class SourceDesktopPinning : IDisposable
     private DateTime nextCheck;
     private DesktopPinResult? lastResult;
 
-    internal SourceDesktopPinning() : this(IsQQSource, VirtualDesktopPinApi.Pin,
+    internal SourceDesktopPinning() : this(IsPlayerSource, VirtualDesktopPinApi.Pin,
         action => ThreadPool.QueueUserWorkItem(_ => action())) { }
 
     internal SourceDesktopPinning(Func<IntPtr, uint, bool> owns,
@@ -66,11 +66,12 @@ internal sealed class SourceDesktopPinning : IDisposable
         });
     }
 
-    private static bool IsQQSource(IntPtr source, uint expected)
+    private static bool IsPlayerSource(IntPtr source, uint expected)
     {
         if (source == IntPtr.Zero || !Native.IsWindow(source)) return false;
         uint actual; Native.GetWindowThreadProcessId(source, out actual);
         if (actual != expected) return false;
+        if (PlayerWindows.IsNetEase(source, expected)) return true;
         try { using (var p = Process.GetProcessById((int)actual))
             return !p.HasExited && string.Equals(p.ProcessName, "QQMusic", StringComparison.OrdinalIgnoreCase); }
         catch (ArgumentException) { return false; }

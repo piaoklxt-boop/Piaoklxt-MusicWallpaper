@@ -13,6 +13,8 @@ internal sealed class ThemePreview : Control
     private Color paintedAccent;
     internal ThemePalette Palette;
     internal ThemeTone Tone;
+    internal WallpaperPlayer Player;
+    private Color PlayerAccent { get { return Player == WallpaperPlayer.NetEase ? PlaybackAccent.NetEase.LastSampledColor : PlaybackAccent.LastSampledColor; } }
     internal ThemePreview()
     {
         Name = "ThemePreview"; Height = 132; Dock = DockStyle.Top;
@@ -20,7 +22,7 @@ internal sealed class ThemePreview : Control
         SetStyle(ControlStyles.OptimizedDoubleBuffer | ControlStyles.AllPaintingInWmPaint | ControlStyles.UserPaint, true);
         timer.Tick += delegate
         {
-            Color sampled = PlaybackAccent.LastSampledColor;
+            Color sampled = PlayerAccent;
             if (Visible && (ThemePaletteColors.IsFlowing(Palette) || sampled != paintedAccent)) Invalidate();
         };
         VisibleChanged += delegate { timer.Enabled = Visible; };
@@ -28,7 +30,7 @@ internal sealed class ThemePreview : Control
 
     protected override void OnPaint(PaintEventArgs e)
     {
-        Color accent = PlaybackAccent.LastSampledColor;
+        Color accent = PlayerAccent;
         paintedAccent = accent;
         if (accent.IsEmpty && ThemePaletteColors.UsesPlaybackColor(Palette))
         {

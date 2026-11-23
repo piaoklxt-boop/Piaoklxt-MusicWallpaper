@@ -1,0 +1,478 @@
+using Accessibility;
+using System;
+using System.Collections.Generic;
+using System.Diagnostics;
+using System.Drawing;
+using System.Globalization;
+using System.Runtime.InteropServices;
+
+namespace QQMusicWallpaper;
+
+internal enum NetEaseControl { None, OpenLyrics, Lyrics, Previous, Play, Next, Progress, Order, Volume, Playlist, QueuePanel, QueueScroll, Quality, More, QualityPanel, Comments, CommentsArea }
+
+internal sealed class NetEaseChoice
+{
+    internal readonly uint Id;
+    internal readonly Rectangle Bounds;
+    internal NetEaseChoice(uint id, Rectangle bounds) { Id = id; Bounds = bounds; }
+}
+
+// Immutable after capture. Only rectangles and values leave the scanning worker.
+internal sealed class NetEasePage
+{
+    internal IntPtr Window, Widget;
+    internal uint ProcessId;
+    internal Rectangle SourceBounds, SongViewport;
+    internal bool HasSongPage, Minimized;
+    internal readonly Dictionary<NetEaseControl, Rectangle> Controls = new Dictionary<NetEaseControl, Rectangle>();
+    internal Color ButtonFill;
+    internal bool? Playing;
+    internal string OrderMode;
+    internal double? PositionFraction;
+    internal readonly List<NetEaseChoice> QueueRows = new List<NetEaseChoice>();
+    internal readonly List<NetEaseChoice> QualityOptions = new List<NetEaseChoice>();
+    internal NetEaseChoice ChoiceAt(NetEaseControl panel, Point point, Rectangle work)
+    {
+        var choices = panel == NetEaseControl.QueuePanel ? QueueRows : QualityOptions;
+        NetEaseChoice selected = null;
+        foreach (var candidate in choices)
+        {
+            if (!Project(candidate.Bounds, work).Contains(point)) continue;
+            if (selected != null) return null;
+            selected = candidate;
+        }
+        return selected;
+    }
+    internal bool QueueHasBackdrop;
+    internal bool IsLyrics { get { return HasSongPage && Controls.ContainsKey(NetEaseControl.Lyrics); } }
+
+    internal static bool LyricsVisibleIn(Rectangle viewport, Rectangle lyrics)
+    {
+        var visible = Rectangle.Intersect(viewport, lyrics);
+        return visible.Width > 0 && visible.Height > 0 && (long)visible.Height * 4 >= Math.Min(lyrics.Height, viewport.Height);
+    }
+
+    internal Rectangle Project(NetEaseControl control, Rectangle work)
+    {
+        return Controls.TryGetValue(control, out Rectangle area) ? Project(area, work) : Rectangle.Empty;
+    }
+
+    internal Rectangle Project(Rectangle area, Rectangle work)
+    {
+        if (SourceBounds.Width <= 0 || SourceBounds.Height <= 0) return Rectangle.Empty;
+        area.Intersect(SourceBounds);
+        if (area.Width <= 0 || area.Height <= 0) return Rectangle.Empty;
+        return Rectangle.FromLTRB(
+            work.Left + (int)((long)(area.Left - SourceBounds.Left) * work.Width / SourceBounds.Width),
+            work.Top + (int)((long)(area.Top - SourceBounds.Top) * work.Height / SourceBounds.Height),
+            work.Left + (int)((long)(area.Right - SourceBounds.Left) * work.Width / SourceBounds.Width),
+            work.Top + (int)((long)(area.Bottom - SourceBounds.Top) * work.Height / SourceBounds.Height));
+    }
+}
+
+internal static class NetEaseAccessibility
+{
+    [ComImport, Guid("1814ceeb-49e2-407f-af99-fa755a7d2607"), InterfaceType(ComInterfaceType.InterfaceIsIUnknown)]
+    private interface ISimpleDom
+    {
+        [PreserveSig] int NodeInfo([MarshalAs(UnmanagedType.BStr)] out string name, out short space,
+            [MarshalAs(UnmanagedType.BStr)] out string value, out uint children, out uint unique, out ushort type);
+        [PreserveSig] int Attributes(ushort max, IntPtr names, IntPtr spaces, IntPtr values, out ushort count);
+        [PreserveSig] int NamedAttributes(ushort count,
+            [In, MarshalAs(UnmanagedType.LPArray, ArraySubType=UnmanagedType.BStr, SizeParamIndex=0)] string[] names,
+            [In, MarshalAs(UnmanagedType.LPArray, SizeParamIndex=0)] short[] spaces,
+            [Out, MarshalAs(UnmanagedType.LPArray, ArraySubType=UnmanagedType.BStr, SizeParamIndex=0)] string[] values);
+        [PreserveSig] int Styles(ushort max, byte alternate, IntPtr names, IntPtr values, out ushort count);
+        [PreserveSig] int NamedStyles(ushort count, byte alternate,
+            [In, MarshalAs(UnmanagedType.LPArray, ArraySubType=UnmanagedType.BStr, SizeParamIndex=0)] string[] names,
+            [Out, MarshalAs(UnmanagedType.LPArray, ArraySubType=UnmanagedType.BStr, SizeParamIndex=0)] string[] values);
+    }
+    [ComImport, Guid("6d5140c1-7436-11ce-8034-00aa006009fa"), InterfaceType(ComInterfaceType.InterfaceIsIUnknown)]
+    private interface IComServices
+    {
+        [PreserveSig] int QueryService(ref Guid service, ref Guid iid, [MarshalAs(UnmanagedType.Interface)] out object result);
+    }
+    [DllImport("oleacc.dll")]
+    private static extern int AccessibleObjectFromWindow(IntPtr window, uint objectId, ref Guid iid,
+        [MarshalAs(UnmanagedType.Interface)] out object accessible);
+
+    private static readonly string[] attributes = { "id", "data-testid", "aria-label", "role" };
+    private static readonly short[] namespaces = new short[4];
+    private static readonly string[] background = { "background-color" };
+
+    internal static NetEasePage Read(IntPtr window)
+    { return new Scan().Run(window); }
+
+    internal static bool Invoke(IntPtr window, NetEaseControl control, Func<bool> current)
+    {
+        return Invoke(window, control, current, NetEaseControl.None);
+    }
+
+    internal static bool Invoke(IntPtr window, NetEaseControl control, Func<bool> current, NetEaseControl requiredPanel)
+    {
+        var scan = new Scan();
+        NetEasePage page = scan.Run(window);
+        if (page == null || !current() || !PlayerWindows.IsNetEase(window, page.ProcessId) ||
+            !page.Controls.ContainsKey(control) || !scan.Actions.TryGetValue(control, out IAccessible target)) return false;
+        if (control == NetEaseControl.OpenLyrics ? page.HasSongPage : !page.IsLyrics) return false;
+        if (requiredPanel != NetEaseControl.None && !page.Controls.ContainsKey(requiredPanel)) return false;
+        if (requiredPanel == NetEaseControl.None && (page.Controls.ContainsKey(NetEaseControl.QueuePanel) ||
+            page.Controls.ContainsKey(NetEaseControl.QualityPanel))) return false;
+        target.accDoDefaultAction(0);
+        return true;
+    }
+
+    internal static bool SelectChoice(IntPtr window, NetEaseControl panel, uint expectedId, Point point, Rectangle work, Func<bool> current)
+    {
+        var scan = new Scan();
+        var page = scan.Run(window);
+        if (page == null || !page.IsLyrics || !current() || !PlayerWindows.IsNetEase(window, page.ProcessId)) return false;
+        var choice = page.ChoiceAt(panel, point, work);
+        if (expectedId == 0 || choice == null || choice.Id != expectedId || !page.Project(panel, work).Contains(point) ||
+            !scan.ChoiceActions.TryGetValue(expectedId, out var action) || !current()) return false;
+        action.accDoDefaultAction(0);
+        return true;
+    }
+
+    internal static Color ParseFill(string css)
+    {
+        if (string.IsNullOrEmpty(css)) return Color.Empty;
+        css = css.Trim();
+        if (css.Length == 7 && css[0] == '#' && int.TryParse(css.Substring(1), NumberStyles.HexNumber, CultureInfo.InvariantCulture, out int rgb))
+            return Color.FromArgb(unchecked((int)0xff000000) | rgb);
+        bool alpha = css.StartsWith("rgba(", StringComparison.OrdinalIgnoreCase);
+        if ((!alpha && !css.StartsWith("rgb(", StringComparison.OrdinalIgnoreCase)) || !css.EndsWith(")")) return Color.Empty;
+        int start = alpha ? 5 : 4;
+        string[] parts = css.Substring(start, css.Length - start - 1).Split(',');
+        if (parts.Length != (alpha ? 4 : 3)) return Color.Empty;
+        if (alpha && (!double.TryParse(parts[3], NumberStyles.Float, CultureInfo.InvariantCulture, out double opacity) || opacity != 1)) return Color.Empty;
+        if (!byte.TryParse(parts[0], out byte r) || !byte.TryParse(parts[1], out byte g) || !byte.TryParse(parts[2], out byte b)) return Color.Empty;
+        return Color.FromArgb(r, g, b);
+    }
+
+    internal static Color ParsePluginFill(string property, DateTime utcNow)
+    {
+        if (string.IsNullOrEmpty(property) || property.Length > 22) return Color.Empty;
+        int colon = property.IndexOf(':');
+        if (colon <= 0 || colon + 7 != property.Length ||
+            !long.TryParse(property.Substring(0, colon), NumberStyles.None, CultureInfo.InvariantCulture, out long timestamp)) return Color.Empty;
+        long now = (utcNow.Ticks - 621355968000000000L) / TimeSpan.TicksPerSecond;
+        if (timestamp < now - 6 || timestamp > now + 1) return Color.Empty;
+        return ParseFill("#" + property.Substring(colon + 1));
+    }
+
+    private sealed class Scan
+    {
+        private readonly NetEasePage page = new NetEasePage();
+        internal readonly Dictionary<NetEaseControl, IAccessible> Actions = new Dictionary<NetEaseControl, IAccessible>();
+        private readonly HashSet<NetEaseControl> duplicates = new HashSet<NetEaseControl>();
+        internal readonly Dictionary<uint, IAccessible> ChoiceActions = new Dictionary<uint, IAccessible>();
+        private static readonly string[] qualityNames = { "沉浸环绕声", "超清母带", "高清臻音", "高解析度无损", "无损", "极高", "较高", "标准" };
+        private Color pluginFill;
+        private int pluginFields;
+        private int visited;
+        private readonly Stopwatch watch = Stopwatch.StartNew();
+        private bool expired;
+
+        internal NetEasePage Run(IntPtr window)
+        {
+            if (!PlayerWindows.IsNetEase(window, 0) || !Native.GetWindowRect(window, out var before)) return null;
+            page.Window = window;
+            page.Minimized = Native.IsIconic(window);
+            Native.GetWindowThreadProcessId(window, out page.ProcessId);
+            page.SourceBounds = Rectangle.FromLTRB(before.Left, before.Top, before.Right, before.Bottom);
+            page.Widget = PlayerWindows.BrowserWidget(window);
+            Guid iid = typeof(IAccessible).GUID;
+            if (page.Widget == IntPtr.Zero || AccessibleObjectFromWindow(page.Widget, unchecked((uint)-4), ref iid, out object obj) != 0) return page;
+            Visit(obj as IAccessible, 0, false, false, false);
+            if (expired || !PlayerWindows.IsNetEase(window, page.ProcessId) || !Native.GetWindowRect(window, out var after) ||
+                before.Left != after.Left || before.Top != after.Top || before.Right != after.Right || before.Bottom != after.Bottom) return null;
+            if (!page.IsLyrics || !page.Controls.ContainsKey(NetEaseControl.Play)) page.ButtonFill = Color.Empty;
+            else if (page.ButtonFill.IsEmpty && pluginFields == 1) page.ButtonFill = pluginFill;
+            return page;
+        }
+
+        private static ISimpleDom Dom(IAccessible node)
+        {
+            var dom = node as ISimpleDom;
+            if (dom != null) return dom;
+            var services = node as IComServices;
+            if (services == null) return null;
+            var id = typeof(ISimpleDom).GUID;
+            return services.QueryService(ref id, ref id, out object value) == 0 ? value as ISimpleDom : null;
+        }
+
+        private void Visit(IAccessible node, int depth, bool song, bool bar, bool order)
+        {
+            if (node == null || expired || depth > 22 || (!song && !bar && depth > 10)) return;
+            if (++visited > 2600 || watch.ElapsedMilliseconds > 1800) { expired = true; return; }
+            ISimpleDom dom = Dom(node);
+            if (dom != null)
+            {
+                var values = new string[attributes.Length];
+                dom.NamedAttributes((ushort)attributes.Length, attributes, namespaces, values);
+                string id = values[0], test = values[1], aria = values[2];
+                // The home feed, side bar, comments and individual lyric lines may contain thousands of nodes.
+                if (song && test == "tid_vinyl_commentarea")
+                {
+                    Add(NetEaseControl.CommentsArea, node);
+                    return;
+                }
+                if (id == "page_pc_main_tab" || id == "page_pc_main_nav" ||
+                    test == "tid_vinylcover_container" || test == "tid_scroll_container") return;
+                if (id == "page_pc_playlist")
+                {
+                    Add(NetEaseControl.QueuePanel, node);
+                    if (page.Controls.TryGetValue(NetEaseControl.QueuePanel, out var panel))
+                    {
+                        page.QueueHasBackdrop = HasDialogBackdrop(node, panel);
+                        ReadQueue(node, panel, 0, false);
+                    }
+                    return;
+                }
+                if (values[3] == "dialog" && !bar && !song)
+                {
+                    var options = new List<NetEaseChoice>();
+                    node.accLocation(out int x, out int y, out int width, out int height, 0);
+                    bool surround = false, master = false;
+                    ReadQuality(node, new Rectangle(x, y, width, height), 0, options, ref surround, ref master);
+                    if (surround && master && options.Count > 0)
+                    {
+                        Add(NetEaseControl.QualityPanel, node);
+                        if (page.Controls.ContainsKey(NetEaseControl.QualityPanel)) page.QualityOptions.AddRange(options);
+                        return;
+                    }
+                }
+                if (id == "page_pc_songplay")
+                {
+                    song = true;
+                    page.HasSongPage = true;
+                    node.accLocation(out int x, out int y, out int width, out int height, 0);
+                    page.SongViewport = new Rectangle(x, y, width, height);
+                }
+                if (song && id == "musicwallpaper-lyrics-button-fill-v1")
+                {
+                    if (node.get_accName(0) == "MusicWallpaper 歌词播放键填充色" &&
+                        Convert.ToInt32(node.get_accRole(0)) == 42 && (Convert.ToInt32(node.get_accState(0)) & 0x40) != 0)
+                    {
+                        pluginFields++;
+                        pluginFill = ParsePluginFill(node.get_accValue(0), DateTime.UtcNow);
+                    }
+                    return;
+                }
+                bar |= id == "page_pc_mini_bar";
+                if (song && id == "mod_pc_lyric_record" && test == "tid_lyricdisplay_list")
+                { Add(NetEaseControl.Lyrics, node); return; }
+                if (bar)
+                {
+                    NetEaseControl control = NetEaseControl.None;
+                    switch (test)
+                    {
+                        case "tid_btn_pc_minibar_vinyl": control = NetEaseControl.OpenLyrics; break;
+                        case "tid_playbar_prev_btn": control = NetEaseControl.Previous; break;
+                        case "tid_playbar_next_btn": control = NetEaseControl.Next; break;
+                        case "tid_playbar_more_btn": if (node.get_accDefaultAction(0) == "open") control = NetEaseControl.More; break;
+                        case "tid_playbar_soundquality":
+                            if (node.accChildCount == 1 && node.get_accChild(1) is IAccessible quality &&
+                                Convert.ToInt32(quality.get_accRole(0)) == 57 && quality.get_accDefaultAction(0) == "open")
+                                Add(NetEaseControl.Quality, quality);
+                            return;
+                        case "tid_playbar_comment_btn": if (node.get_accDefaultAction(0) == "press") control = NetEaseControl.Comments; break;
+                        case "tid_playbar_playlist_btn": control = NetEaseControl.Playlist; break;
+                        case "tid_playbar_volume_btn": control = NetEaseControl.Volume; break;
+                        case "tid_playbar_play_btn": if (id == "btn_pc_minibar_play") control = NetEaseControl.Play; break;
+                        case "tid_playmode_btn": order = true; break;
+                    }
+                    if (aria == "播放进度调节") control = NetEaseControl.Progress;
+                    if (order && node.get_accDefaultAction(0) == "press") control = NetEaseControl.Order;
+                    if (control != NetEaseControl.None)
+                    {
+                        Add(control, node);
+                        if (control == NetEaseControl.Progress) ReadProgress(node);
+                        if (control == NetEaseControl.Order || control == NetEaseControl.Play) ReadGlyph(node, control, 0);
+                        if (control == NetEaseControl.Play)
+                        {
+                            var style = new string[1];
+                            if (dom.NamedStyles(1, 0, background, style) == 0) page.ButtonFill = ParseFill(style[0]);
+
+                        }
+                        return;
+                    }
+                }
+            }
+            int children = node.accChildCount;
+            for (int index = 1; index <= children && !expired; index++)
+            {
+                try { Visit(node.get_accChild(index) as IAccessible, depth + 1, song, bar, order); }
+                catch (COMException) { }
+                catch (ArgumentException) { }
+            }
+        }
+
+        private bool HasDialogBackdrop(IAccessible node, Rectangle panel)
+        {
+            bool dialog = false;
+            for (int i = 0; i < 7 && node != null; i++, node = node.accParent as IAccessible)
+            {
+                var dom = Dom(node);
+                if (dom == null) continue;
+                var role = new string[1];
+                dom.NamedAttributes(1, new[] { "role" }, new short[1], role);
+                if (role[0] == "dialog") dialog = true;
+                if (!dialog || node.get_accDefaultAction(0) != "click") continue;
+                node.accLocation(out int x, out int y, out int w, out int h, 0);
+                var cover = new Rectangle(x, y, w, h);
+                if (cover.Contains(panel) && cover.Contains(new Point(page.SourceBounds.Left + page.SourceBounds.Width / 2,
+                    page.SourceBounds.Top + page.SourceBounds.Height / 2)) && cover.Width >= page.SourceBounds.Width - 2 &&
+                    cover.Height >= page.SourceBounds.Height - 2) return true;
+            }
+            return false;
+        }
+
+        private void ReadQueue(IAccessible node, Rectangle clip, int depth, bool list)
+        {
+            if (node == null || depth > 10 || expired) return;
+            if (++visited > 2600 || watch.ElapsedMilliseconds > 1800) { expired = true; return; }
+            var dom = Dom(node);
+            if (dom != null)
+            {
+                var label = new string[1];
+                dom.NamedAttributes(1, new[] { "data-testid" }, new short[1], label);
+                if (label[0] == "tid_playlistcontent_scroll")
+                {
+                    list = true;
+                    Add(NetEaseControl.QueueScroll, node);
+                    if (!page.Controls.TryGetValue(NetEaseControl.QueueScroll, out var area)) return;
+                    clip.Intersect(area);
+                }
+                if (label[0] == "tid_table_viewer_row")
+                {
+                    if (!list || node.get_accDefaultAction(0) != "click") return;
+                    node.accLocation(out int x, out int y, out int width, out int height, 0);
+                    var row = Rectangle.Intersect(clip, new Rectangle(x, y, width, height));
+                    AddChoice(node, row, page.QueueRows);
+                    return;
+                }
+            }
+            int count = node.accChildCount;
+            for (int index = 1; index <= count && !expired; index++)
+            {
+                try { ReadQueue(node.get_accChild(index) as IAccessible, clip, depth + 1, list); }
+                catch (COMException) { }
+                catch (ArgumentException) { }
+            }
+        }
+
+        private void AddChoice(IAccessible node, Rectangle bounds, List<NetEaseChoice> choices)
+        {
+            if (bounds.Width < 1 || bounds.Height < 1) return;
+            var dom = Dom(node);
+            if (dom == null || dom.NodeInfo(out _, out _, out _, out _, out uint identity, out _) != 0 ||
+                identity == 0 || ChoiceActions.ContainsKey(identity)) return;
+            choices.Add(new NetEaseChoice(identity, bounds));
+            ChoiceActions.Add(identity, node);
+        }
+
+        private void ReadQuality(IAccessible node, Rectangle clip, int depth, List<NetEaseChoice> choices, ref bool surround, ref bool master)
+        {
+            if (node == null || depth > 7 || expired) return;
+            if (++visited > 2600 || watch.ElapsedMilliseconds > 1800) { expired = true; return; }
+            var dom = Dom(node);
+            if (dom == null) return;
+            var attrs = new string[3];
+            dom.NamedAttributes(3, new[] { "aria-label", "data-testid", "role" }, new short[3], attrs);
+            if (attrs[1] == "tid_playlistcontent_scroll" || attrs[1] == "tid_vinyl_commentarea") return;
+            if (attrs[2] == "img")
+            {
+                surround |= attrs[0] == "surround_audio";
+                master |= attrs[0] == "master";
+                return;
+            }
+            int role = Convert.ToInt32(node.get_accRole(0));
+            node.accLocation(out int x, out int y, out int width, out int height, 0);
+            if (role == 18) clip.Intersect(new Rectangle(x, y, width, height)); // The native scrolling pane clips its rows.
+            if (role == 41)
+            {
+                string name = node.get_accName(0) ?? "";
+                if (!Array.Exists(qualityNames, item => name.StartsWith(item, StringComparison.Ordinal))) return;
+                var row = node.accParent as IAccessible;
+                if (row == null || row.get_accDefaultAction(0) != "click") return;
+                row.accLocation(out x, out y, out width, out height, 0);
+                AddChoice(row, Rectangle.Intersect(clip, new Rectangle(x, y, width, height)), choices);
+                return;
+            }
+            int count = node.accChildCount;
+            for (int i = 1; i <= count && !expired; i++)
+            {
+                try { ReadQuality(node.get_accChild(i) as IAccessible, clip, depth + 1, choices, ref surround, ref master); }
+                catch (COMException) { }
+                catch (ArgumentException) { }
+            }
+        }
+
+        private void ReadGlyph(IAccessible node, NetEaseControl control, int depth)
+        {
+            if (depth > 3 || node == null) return;
+            var dom = Dom(node);
+            if (dom == null) return;
+            string[] values = new string[2];
+            dom.NamedAttributes(2, new[] { "aria-label", "title" }, new short[2], values);
+            if (control == NetEaseControl.Play)
+            {
+                if (values[0] == "pause") { page.Playing = true; return; }
+                if (values[0] == "play") { page.Playing = false; return; }
+            }
+            else
+            {
+                switch (values[1])
+                {
+                    case "列表循环": case "单曲循环": case "随机播放": case "顺序播放": case "心动模式":
+                        page.OrderMode = values[1]; return;
+                }
+            }
+            for (int i = 1; i <= Math.Min(node.accChildCount, 6); i++)
+                ReadGlyph(node.get_accChild(i) as IAccessible, control, depth + 1);
+        }
+
+        private void ReadProgress(IAccessible node)
+        {
+            // Only report a proportion if the accessibility provider exposes a
+            // real slider value or a distinct filled track inside this slider.
+            var dom = Dom(node);
+            if (dom == null) return;
+            string[] values = new string[3];
+            dom.NamedAttributes(3, new[] { "aria-valuenow", "aria-valuemin", "aria-valuemax" }, namespaces, values);
+            if (double.TryParse(values[0], NumberStyles.Float, CultureInfo.InvariantCulture, out double now) &&
+                double.TryParse(values[2], NumberStyles.Float, CultureInfo.InvariantCulture, out double max))
+            {
+                double.TryParse(values[1], NumberStyles.Float, CultureInfo.InvariantCulture, out double min);
+                if (max > min && now >= min && now <= max) { page.PositionFraction = (now - min) / (max - min); return; }
+            }
+            if (!page.Controls.TryGetValue(NetEaseControl.Progress, out Rectangle track)) return;
+            double? fraction = null;
+            for (int i = 1; i <= Math.Min(node.accChildCount, 8); i++)
+            {
+                var child = node.get_accChild(i) as IAccessible;
+                if (child == null) continue;
+                child.accLocation(out int x, out int y, out int w, out int h, 0);
+                if (x != track.X || y != track.Y || h != track.Height || w <= 0 || w >= track.Width) continue;
+                if (fraction.HasValue) return;
+                fraction = (double)w / track.Width;
+            }
+            page.PositionFraction = fraction;
+        }
+
+        private void Add(NetEaseControl control, IAccessible node)
+        {
+            node.accLocation(out int x, out int y, out int width, out int height, 0);
+            var rect = new Rectangle(x, y, width, height);
+            if (control == NetEaseControl.Lyrics && !NetEasePage.LyricsVisibleIn(page.SongViewport, rect)) return;
+            if (control == NetEaseControl.CommentsArea && !page.SongViewport.IntersectsWith(rect)) return;
+            if (width <= 0 || height <= 0 || (!page.Minimized && !page.SourceBounds.IntersectsWith(rect)) || duplicates.Contains(control)) return;
+            if (page.Controls.ContainsKey(control))
+            { duplicates.Add(control); page.Controls.Remove(control); Actions.Remove(control); return; }
+            page.Controls.Add(control, rect);
+            Actions.Add(control, node);
+        }
+    }
+}

@@ -1,0 +1,306 @@
+using System;
+using System.Diagnostics;
+using System.Drawing;
+using System.Threading;
+using System.Runtime.Serialization;
+using System.Windows.Forms;
+using QQMusicWallpaper;
+
+namespace ControllerRegression.Tests;
+
+internal static class NetEaseRegression
+{
+    private static void Require(bool value) { if (!value) throw new Exception("NetEase player regression"); }
+
+    internal static void Register(Action<string, Action> run)
+    {
+        run("NetEase selector preserves legacy and unknown settings", () =>
+        {
+            Require(PlayerWindows.Parse(null) == WallpaperPlayer.QQMusic && PlayerWindows.Parse("other") == WallpaperPlayer.QQMusic);
+            Require(PlayerWindows.Parse("NetEase") == WallpaperPlayer.NetEase);
+        });
+        run("NetEase uses only opaque native button fills including pure white", () =>
+        {
+            Require(NetEaseAccessibility.ParseFill("rgb(255, 255, 255)").ToArgb() == Color.White.ToArgb());
+            Require(NetEaseAccessibility.ParseFill("#ff1533").ToArgb() == Color.FromArgb(255, 21, 51).ToArgb());
+            Require(NetEaseAccessibility.ParseFill("rgba(120,5,6,0)").IsEmpty && NetEaseAccessibility.ParseFill("").IsEmpty);
+        });
+        run("NetEase rejects stale plugin properties and keeps its cache independent of QQ", () =>
+        {
+            var now = new DateTime(2026, 1, 1, 0, 0, 0, DateTimeKind.Utc);
+            long stamp = (now.Ticks - 621355968000000000L) / TimeSpan.TicksPerSecond;
+            Require(NetEaseAccessibility.ParsePluginFill(stamp + ":000000", now).ToArgb() == Color.Black.ToArgb());
+            Require(NetEaseAccessibility.ParsePluginFill((stamp - 8) + ":ff0000", now).IsEmpty);
+            Require(NetEaseAccessibility.ParsePluginFill((stamp + 8) + ":ff0000", now).IsEmpty);
+            Require(NetEaseAccessibility.ParsePluginFill(stamp + ":red", now).IsEmpty);
+            var qq = PlaybackAccent.LastSampledColor;
+            PlaybackAccent.NetEase.ConfigureCache(null);
+            try
+            {
+                PlaybackAccent.NetEase.RememberColor(Color.Red);
+                Require(PlaybackAccent.LastSampledColor == qq && PlaybackAccent.NetEase.LastSampledColor.ToArgb() == Color.Red.ToArgb());
+            }
+            finally { PlaybackAccent.NetEase.ConfigureCache(null); }
+        });
+        run("NetEase lyrics and timeline map from parked bounds to desktop", () =>
+        {
+            var p = new NetEasePage { HasSongPage = true, SourceBounds = new Rectangle(-2200, 0, 1800, 1000) };
+            Require(!p.IsLyrics);
+            p.Controls.Add(NetEaseControl.Lyrics, new Rectangle(-1400, 220, 720, 510));
+            p.Controls.Add(NetEaseControl.Progress, new Rectangle(-2200, 920, 1800, 4));
+            Require(p.IsLyrics && p.Project(NetEaseControl.Progress, new Rectangle(25, 10, 900, 500)) == new Rectangle(25, 470, 900, 2));
+        });
+        run("NetEase scrolled comments cannot restart the renderer from a minimized source", () =>
+        {
+            var viewport = new Rectangle(-32000, -32000, 1057, 752);
+            Require(!NetEasePage.LyricsVisibleIn(viewport, new Rectangle(-31460, -32514, 431, 434)));
+            Require(NetEasePage.LyricsVisibleIn(viewport, new Rectangle(-31460, -31800, 431, 434)));
+            Require(!NetEasePage.LyricsVisibleIn(viewport, new Rectangle(-31460, -32430, 431, 434)));
+        });
+        run("Native comments wait through the old lyrics snapshot and release after navigation", () =>
+        {
+            var controller = (WallpaperContext)FormatterServices.GetUninitializedObject(typeof(WallpaperContext));
+            GC.SuppressFinalize(controller);
+            var source = new IntPtr(91);
+            Program.SetField(controller, "pendingNativeComments", source);
+            Program.SetField(controller, "nativeCommentsDeadline", DateTime.UtcNow.AddSeconds(4));
+            var old = new NetEasePage { HasSongPage = true };
+            old.Controls.Add(NetEaseControl.Lyrics, new Rectangle(1, 1, 40, 40));
+            Require((bool)Program.Invoke(controller, "WaitingForNativeComments", source, old));
+            var comments = new NetEasePage { HasSongPage = true };
+            comments.Controls.Add(NetEaseControl.CommentsArea, new Rectangle(1, 1, 40, 40));
+            Require(!(bool)Program.Invoke(controller, "WaitingForNativeComments", source, comments));
+            Require(!(bool)Program.Invoke(controller, "WaitingForNativeComments", source, old));
+            Program.SetField(controller, "pendingNativeComments", source);
+            Program.SetField(controller, "nativeCommentsDeadline", DateTime.UtcNow.AddSeconds(-1));
+            Require(!(bool)Program.Invoke(controller, "WaitingForNativeComments", source, old));
+        });
+        run("NetEase accepts exactly one live row inside its clipped panel", () =>
+        {
+            var page = new NetEasePage { SourceBounds = new Rectangle(-900, 0, 900, 600) };
+            var work = new Rectangle(0, 0, 900, 600);
+            var inside = new Point(130, 140);
+            var row = new NetEaseChoice(42, new Rectangle(-800, 100, 80, 50));
+            page.QueueRows.Add(row);
+            Require(page.ChoiceAt(NetEaseControl.QueuePanel, inside, work)?.Id == 42);
+            Require(page.ChoiceAt(NetEaseControl.QualityPanel, inside, work) == null);
+            Require(page.ChoiceAt(NetEaseControl.QueuePanel, new Point(130, 151), work) == null);
+            page.QueueRows.Add(new NetEaseChoice(17, row.Bounds));
+            Require(page.ChoiceAt(NetEaseControl.QueuePanel, inside, work) == null);
+            Require(!AccessoryWindowCoordinator.IsNetEaseMenu(IntPtr.Zero, IntPtr.Zero));
+        });
+        run("NetEase ignores a scan that completes after switching source", () =>
+        {
+            using var started = new ManualResetEvent(false);
+            using var release = new ManualResetEvent(false);
+            using var ended = new ManualResetEvent(false);
+            int calls = 0;
+            var monitor = new NetEaseMonitor(h => {
+                started.Set(); release.WaitOne(2000); var result = new NetEasePage { Window = h };
+                result.Controls.Add(NetEaseControl.OpenLyrics, new Rectangle(1, 1, 10, 10));
+                result.Controls.Add(NetEaseControl.Play, new Rectangle(30, 1, 10, 10));
+                ended.Set(); return result;
+            }, (h, action, current) => { Interlocked.Increment(ref calls); return true; });
+            var old = new IntPtr(21);
+            monitor.Request(old, true); Require(started.WaitOne(2000));
+            monitor.Reset(); release.Set(); Require(ended.WaitOne(2000));
+            Require(monitor.Latest(old) == null && calls == 0);
+        });
+    }
+
+    private static WallpaperContext ControllerFor(NetEasePage page)
+    {
+        var controller = (WallpaperContext)FormatterServices.GetUninitializedObject(typeof(WallpaperContext));
+        GC.SuppressFinalize(controller);
+        var monitor = new NetEaseMonitor(_ => page, (h, c, f) => false);
+        monitor.Request(page.Window, false);
+        for (int i = 0; i < 25 && monitor.Latest(page.Window) == null; i++) Thread.Sleep(15);
+        Program.SetField(controller, "qqWindow", page.Window);
+        Program.SetField(controller, "qqWindowProcessIdSource", page.Window);
+        Program.SetField(controller, "qqWindowProcessId", page.ProcessId);
+        Program.SetField(controller, "enabled", true);
+        Program.SetField(controller, "embedded", true);
+        Program.SetField(controller, "selectedPlayer", WallpaperPlayer.NetEase);
+        Program.SetField(controller, "netEase", monitor);
+        return controller;
+    }
+
+    private static Point Center(Rectangle bounds)
+    { return new Point(bounds.Left + bounds.Width / 2, bounds.Top + bounds.Height / 2); }
+
+    private static int MenuCheck(NetEasePage page, NetEaseControl launcher)
+    {
+        var work = Screen.PrimaryScreen.WorkingArea;
+        var anchor = page.Project(launcher, work);
+        if (!page.IsLyrics || anchor.IsEmpty || page.Minimized) return 4;
+        var controller = ControllerFor(page);
+        var coordinator = new AccessoryWindowCoordinator(() => page.Window, () => 0,
+            m => { }, new InteractionDiagnostics());
+        Program.SetField(controller, "accessories", coordinator);
+        bool click(WallpaperContext current, Point point) =>
+            (bool)Program.Invoke(current, "RouteNetEase", 0x0201u, point, work, (short)0);
+        if (!click(controller, Center(anchor))) return 5;
+        if (launcher == NetEaseControl.More)
+        {
+            try
+            {
+                for (int i = 0; i < 40 && coordinator.Surfaces.Length == 0; i++) Thread.Sleep(100);
+                var surfaces = coordinator.Surfaces;
+                if (surfaces.Length != 1 || !AccessoryWindowCoordinator.IsNetEaseMenu(surfaces[0].Window, page.Window) ||
+                    !work.Contains(surfaces[0].Bounds)) return 6;
+                click(controller, new Point(work.Left + 12, work.Top + 12));
+                for (int i = 0; i < 20 && Native.IsWindowVisible(surfaces[0].Window); i++) Thread.Sleep(80);
+                if (Native.IsWindowVisible(surfaces[0].Window)) return 7;
+                Console.WriteLine("More menu opened from desktop, verified source ownership and placement, dismissed.");
+                return 0;
+            }
+            finally { coordinator.CancelPendingQQPopupPresentation(); coordinator.DismissNetEaseMenus(page.Window); }
+        }
+        var panel = launcher == NetEaseControl.Quality ? NetEaseControl.QualityPanel : NetEaseControl.QueuePanel;
+        NetEasePage open = null;
+        for (int i = 0; i < 18; i++)
+        {
+            Thread.Sleep(120);
+            open = NetEaseAccessibility.Read(page.Window);
+            if (open != null && open.Controls.ContainsKey(panel)) break;
+        }
+        if (open == null || !open.Controls.ContainsKey(panel)) return 8;
+        var controls = ControllerFor(open);
+        var options = panel == NetEaseControl.QualityPanel ? open.QualityOptions : open.QueueRows;
+        try
+        {
+            if (options.Count == 0 || panel == NetEaseControl.QueuePanel && !open.QueueHasBackdrop) return 9;
+            var pos = Center(open.Project(options[0].Bounds, work));
+            if (NetEaseAccessibility.SelectChoice(page.Window, panel, 0, pos, work, () => true)) return 10;
+            var viewport = panel == NetEaseControl.QueuePanel ? open.Project(NetEaseControl.QueueScroll, work) : open.Project(panel, work);
+            if (!(bool)Program.Invoke(controls, "RouteNetEase", 0x020au, Center(viewport), work, (short)-120)) return 11;
+            Thread.Sleep(220);
+            Program.Invoke(controls, "RouteNetEase", 0x020au, Center(viewport), work, (short)120);
+            Console.WriteLine("Desktop opened {0}; verified {1} visible options, rejected stale identity, routed native wheel.", panel, options.Count);
+        }
+        finally
+        {
+            var outside = new Point(work.Left + 12, work.Top + 12);
+            if (!open.Project(panel, work).Contains(outside)) click(controls, outside);
+        }
+        for (int i = 0; i < 14; i++)
+        {
+            Thread.Sleep(150);
+            var after = NetEaseAccessibility.Read(page.Window);
+            if (after != null && after.IsLyrics && !after.Controls.ContainsKey(panel))
+            { Console.WriteLine("Desktop backdrop dismissal returned to lyrics."); return 0; }
+        }
+        return 12;
+    }
+
+    private static int DragCheck(NetEasePage page)
+    {
+        if (page.PositionFraction == null || !page.IsLyrics || page.Minimized) return 4;
+        double before = page.PositionFraction.Value;
+        double goal = before > .5 ? before - .12 : before + .12;
+        var controller = ControllerFor(page);
+        var work = Screen.PrimaryScreen.WorkingArea;
+        var rail = page.Project(NetEaseControl.Progress, work);
+        var start = new Point(rail.Left + (int)(before * (rail.Width - 1)), rail.Top + rail.Height / 2);
+        var end = new Point(rail.Left + (int)(goal * (rail.Width - 1)), start.Y);
+        if (!(bool)Program.Invoke(controller, "RouteNetEase", 0x0201u, start, work, (short)0)) return 5;
+        Program.DispatchFixturePointer(controller, 0x0200, end);
+        var during = NetEaseAccessibility.Read(page.Window);
+        if (!during.PositionFraction.HasValue || Math.Abs(during.PositionFraction.Value - before) > .035) return 6;
+        Program.DispatchFixturePointer(controller, 0x0202, end, true);
+        try
+        {
+            for (int i = 0; i < 15; i++)
+            {
+                Thread.Sleep(100);
+                var after = NetEaseAccessibility.Read(page.Window);
+                if (after?.PositionFraction != null && Math.Abs(after.PositionFraction.Value - goal) < .035)
+                {
+                    Console.WriteLine("Production drag kept playback position until release and committed the requested position.");
+                    return 0;
+                }
+            }
+            return 7;
+        }
+        finally
+        {
+            var restore = NetEaseAccessibility.Read(page.Window);
+            NetEaseInput.Seek(restore, before, () => PlayerWindows.IsNetEase(page.Window, page.ProcessId));
+            Thread.Sleep(250);
+            var after = NetEaseAccessibility.Read(page.Window);
+            Console.WriteLine("Original position restored=" + (after?.PositionFraction != null && Math.Abs(after.PositionFraction.Value - before) < .035));
+        }
+    }
+
+    internal static int Probe(string[] args)
+    {
+        var source = PlayerWindows.NetEaseMain();
+        if (source == IntPtr.Zero) { Console.WriteLine("No selected NetEase main window"); return 2; }
+        var watch = Stopwatch.StartNew();
+        var page = NetEaseAccessibility.Read(source);
+        if (page == null) { Console.WriteLine("No stable accessibility snapshot"); return 3; }
+        Console.WriteLine("Lyrics={0} controls={1} fill={2} elapsedMs={3}", page.IsLyrics,
+            string.Join(",", Array.ConvertAll(new System.Collections.Generic.List<NetEaseControl>(page.Controls.Keys).ToArray(), c => c.ToString())),
+            page.ButtonFill.IsEmpty ? "unavailable" : page.ButtonFill.ToArgb().ToString("X8"), watch.ElapsedMilliseconds);
+        if (page.QueueRows.Count > 0) Console.WriteLine("Queue rows={0} verified backdrop={1}", page.QueueRows.Count, page.QueueHasBackdrop);
+        Console.WriteLine("ButtonPlaying={0} Order={1} Position={2}", page.Playing, page.OrderMode, page.PositionFraction);
+        if (args.Length == 3 && args[1] == "restore-position")
+        {
+            double value = double.Parse(args[2], System.Globalization.CultureInfo.InvariantCulture);
+            return NetEaseInput.Seek(page, value, () => PlayerWindows.IsNetEase(source, page.ProcessId)) ? 0 : 4;
+        }
+        if (args.Length > 1 && (args[1] == "scroll-up" || args[1] == "scroll-down"))
+        {
+            if (!page.IsLyrics || !page.Controls.TryGetValue(NetEaseControl.Lyrics, out Rectangle lyrics)) return 4;
+            var center = new Point(lyrics.Left + lyrics.Width / 2, lyrics.Top + lyrics.Height / 2);
+            int delta = args[1] == "scroll-up" ? 120 : -120;
+            bool sent = NetEaseInput.Post(page, center, page.SourceBounds, 0x020A, new IntPtr((long)(ushort)delta << 16));
+            Console.WriteLine("Wheel posted=" + sent); return sent ? 0 : 5;
+        }
+        if (args.Length > 1 && args[1] == "queue-check") return MenuCheck(page, NetEaseControl.Playlist);
+        if (args.Length > 1 && args[1] == "quality-check") return MenuCheck(page, NetEaseControl.Quality);
+        if (args.Length > 1 && args[1] == "more-check") return MenuCheck(page, NetEaseControl.More);
+        if (args.Length > 1 && args[1] == "drag-check") return DragCheck(page);
+        if (args.Length > 1 && args[1] == "seek-check")
+        {
+            if (!page.IsLyrics || !page.PositionFraction.HasValue || !page.Playing.HasValue) return 4;
+            double previous = page.PositionFraction.Value;
+            double goal = previous > .55 ? previous - .12 : previous + .12;
+            bool queued = NetEaseInput.Seek(page, goal, () => PlayerWindows.IsNetEase(source, page.ProcessId));
+            Thread.Sleep(350);
+            var applied = NetEaseAccessibility.Read(source)?.PositionFraction;
+            Console.WriteLine("Seek delivered={0} requested={1:F3} observed={2:F3}", queued, goal, applied);
+            var restore = NetEaseAccessibility.Read(source);
+            if (applied.HasValue && Math.Abs(applied.Value - goal) < .035 &&
+                NetEaseInput.Seek(restore, previous, () => PlayerWindows.IsNetEase(source, page.ProcessId)))
+            {
+                Thread.Sleep(350);
+                var restored = NetEaseAccessibility.Read(source)?.PositionFraction;
+                Console.WriteLine("Seek restored={0}", restored.HasValue && Math.Abs(restored.Value - previous) < .035);
+                return restored.HasValue && Math.Abs(restored.Value - previous) < .035 ? 0 : 6;
+            }
+            return 5;
+        }
+        if (args.Length > 1 && args[1] == "volume-check")
+        {
+            if (!AudioSessionVolume.TryGet(page.ProcessId, out float original)) return 4;
+            float delta = original > .5f ? -.02f : .02f;
+            if (!AudioSessionVolume.TryAdjust(page.ProcessId, delta, out float applied)) return 5;
+            try
+            {
+                bool changed = AudioSessionVolume.TryGet(page.ProcessId, out float value) && Math.Abs(value - applied) < .005f;
+                Console.WriteLine("Selected audio session changed=" + changed); return changed ? 0 : 6;
+            }
+            finally
+            {
+                AudioSessionVolume.TrySet(page.ProcessId, original, out float restored);
+                Console.WriteLine("Volume restored=" + (AudioSessionVolume.TryGet(page.ProcessId, out float value) && Math.Abs(value - original) < .005f));
+            }
+        }
+        if (args.Length > 1 && Enum.TryParse(args[1], out NetEaseControl control))
+            Console.WriteLine("Native action delivered=" + NetEaseAccessibility.Invoke(source, control, () => PlayerWindows.IsNetEase(source, page.ProcessId)));
+        Console.WriteLine("Transport=" + MediaSessionCommands.ReadPlaybackState(WallpaperPlayer.NetEase));
+        Console.WriteLine("Audio session=" + AudioSessionVolume.TryGet(page.ProcessId, out float volume));
+        return 0;
+    }
+}

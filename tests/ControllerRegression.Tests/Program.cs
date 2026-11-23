@@ -29,7 +29,9 @@ internal static class Program
         if (args.Length > 1 && args[0] == "--installed-theme-fixture") return BroadThemeRegression.CheckInstalled(uint.Parse(args[1]));
         if (args.Length > 0 && args[0] == "--appearance-probe") return AppearanceSurfacesRegression.ProbeLive();
         if (args.Length > 1 && args[0] == "--appearance-fixture") return AppearanceSurfacesRegression.VerifyOfficeFixture(new IntPtr(long.Parse(args[1])));
+        if (args.Length > 0 && args[0] == "--netease-probe") return NetEaseRegression.Probe(args);
         filter = args.Length > 0 ? args[0] : null;
+        NetEaseRegression.Register(Run);
         typeof(AppPaths).GetField("LogPath", BindingFlags.Static | BindingFlags.Public)
             .SetValue(null, Path.Combine(AppDomain.CurrentDomain.BaseDirectory, "controller-regression.log"));
         Run("comment invocation uses the active launcher from duplicate player bars",
@@ -208,7 +210,7 @@ internal static class Program
         }
     }
 
-    private static void DispatchFixturePointer(WallpaperContext controller, uint message, Point point, bool consumed = false)
+    internal static void DispatchFixturePointer(WallpaperContext controller, uint message, Point point, bool consumed = false)
     {
         var data = new Native.MSLLHOOKSTRUCT { pt = new Native.POINT { X = point.X, Y = point.Y } };
         IntPtr buffer = Marshal.AllocHGlobal(Marshal.SizeOf(typeof(Native.MSLLHOOKSTRUCT)));
@@ -835,13 +837,13 @@ internal static class Program
             "The actual posted click did not use the launcher that supplied the hit bounds.");
     }
 
-    private static object Invoke(object target, string name, params object[] args)
+    internal static object Invoke(object target, string name, params object[] args)
     {
         return typeof(WallpaperContext).GetMethod(name, BindingFlags.Instance | BindingFlags.NonPublic)
             .Invoke(target, args);
     }
 
-    private static void SetField(object target, string name, object value)
+    internal static void SetField(object target, string name, object value)
     {
         typeof(WallpaperContext).GetField(name, BindingFlags.Instance | BindingFlags.NonPublic)
             .SetValue(target, value);

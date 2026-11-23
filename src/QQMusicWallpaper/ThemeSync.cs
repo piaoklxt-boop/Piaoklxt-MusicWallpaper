@@ -76,7 +76,9 @@ namespace QQMusicWallpaperThemeSync
         private readonly System.Threading.Timer timer;
         private readonly object updateLock = new object();
         private readonly Action<Color, bool?, bool, bool> applyRegistry = ThemeRegistry.Apply;
-        private readonly QQMusicWallpaper.ThemeSamples samples = Sampler.CreateSamples();
+        private QQMusicWallpaper.WallpaperPlayer currentPlayer;
+        private QQMusicWallpaper.NetEaseMonitor netEase;
+        private QQMusicWallpaper.ThemeSamples samples = Sampler.CreateSamples();
         private bool shuttingDown;
         private bool enabled;
         private bool matchBrightness;
@@ -109,6 +111,7 @@ namespace QQMusicWallpaperThemeSync
             settingsPath = Path.Combine(root, "theme-sync.ini");
             backupPath = Path.Combine(root, "theme-original.reg.txt");
             QQMusicWallpaper.PlaybackAccent.ConfigureCache(Path.Combine(root, "lyrics-playback-color.ini"));
+            QQMusicWallpaper.PlaybackAccent.NetEase.ConfigureCache(Path.Combine(root, "netease-lyrics-button-color.ini"));
             ReadSettings();
             explorerPreferences = QQMusicWallpaper.ExplorerAppearanceSettings.Load(QQMusicWallpaper.ExplorerAppearanceSettings.SettingsPath);
             surfaces = new QQMusicWallpaper.AppearanceSurfaces();
@@ -162,6 +165,31 @@ namespace QQMusicWallpaperThemeSync
         public void RequestToggleShell() { Post(ToggleShell); }
         public void RequestToggleApps() { Post(ToggleApps); }
         public void RequestUpdateColor() { Post(() => UpdateColor(true)); }
+        public void RequestPlayer(QQMusicWallpaper.WallpaperPlayer player, QQMusicWallpaper.NetEaseMonitor monitor)
+        {
+            Post(() =>
+            {
+                lock (updateLock)
+                {
+                    netEase = monitor;
+                    if (currentPlayer == player) return;
+                    samples.Dispose();
+                    currentPlayer = player;
+                    samples = player == QQMusicWallpaper.WallpaperPlayer.QQMusic ? Sampler.CreateSamples() :
+                        new QQMusicWallpaper.ThemeSamples(() =>
+                        {
+                            var page = monitor.Current;
+                            if (page == null || !page.IsLyrics || page.ButtonFill.IsEmpty) return null;
+                            return new QQMusicWallpaper.ThemeSample(page.ButtonFill, page.ButtonFill.GetBrightness());
+                        }, sample => QQMusicWallpaper.PlaybackAccent.NetEase.AcceptColor(sample.Color));
+                    lastColor = Color.Empty;
+                    lastLight = null;
+                    RefreshSurfaces();
+                    UpdateColor(true);
+                }
+            });
+        }
+
         public void RequestBeginWallpaperSession() { Post(BeginWallpaperSession); }
         public void RequestEndWallpaperSession() { Post(EndWallpaperSession); }
 
@@ -258,7 +286,7 @@ namespace QQMusicWallpaperThemeSync
         private void RefreshSurfaces()
         {
             surfaces.Configure(new QQMusicWallpaper.SurfaceAppearanceState(CurrentPreferences(), explorerPreferences,
-                lastColor, wallpaperSessionActive && !shuttingDown, !shuttingDown));
+                lastColor, wallpaperSessionActive && !shuttingDown, !shuttingDown, currentPlayer, netEase));
         }
 
         private void UpdateMenu()
@@ -366,7 +394,9 @@ namespace QQMusicWallpaperThemeSync
                 {
                     bool playback = QQMusicWallpaper.ThemePaletteColors.UsesPlaybackColor(palette);
                     var sample = playback || (wallpaperSessionActive && matchBrightness) ? samples.Read() : null;
-                    Color color = playback ? (sample == null ? QQMusicWallpaper.PlaybackAccent.LastSampledColor : sample.Color) : QQMusicWallpaper.ThemePaletteColors.Resolve(palette, 0);
+                    Color cached = currentPlayer == QQMusicWallpaper.WallpaperPlayer.NetEase ?
+                        QQMusicWallpaper.PlaybackAccent.NetEase.LastSampledColor : QQMusicWallpaper.PlaybackAccent.LastSampledColor;
+                    Color color = playback ? (sample == null ? cached : sample.Color) : QQMusicWallpaper.ThemePaletteColors.Resolve(palette, 0);
                     // Follow native lyric foreground contrast independently of accent color.
                     bool? light = matchBrightness ? (sample == null ? lastLight : (bool?)(sample.Brightness > .61)) : null;
                     if (color.IsEmpty)

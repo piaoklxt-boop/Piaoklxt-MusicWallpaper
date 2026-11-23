@@ -44,6 +44,8 @@ jobs:
           if ($LASTEXITCODE -ne 0) { throw 'Progress preview regression build failed.' }
           & .\artifacts\tests\progress-preview\ProgressPreview.Tests.exe
           if ($LASTEXITCODE -ne 0) { throw 'Progress preview regressions failed.' }
+      - name: Optional NetEase lyrics color plugin tests
+        run: node --test tests/NetEaseLyricsColor.Tests/plugin.test.cjs
       - name: Controller integration regressions
         shell: pwsh
         run: |

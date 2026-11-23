@@ -132,8 +132,9 @@ internal sealed class AccessoryWindowCoordinator
 				{
 					if (candidate == request.Source || publishedBefore.Contains(candidate) &&
 						(!request.AnchorBounds.HasValue || !matchingPublished.Contains(candidate))) continue;
-					int score = GetQQPopupCandidateScore(candidate, controlName,
-						visibleBefore.Contains(candidate));
+					int score = controlName == "NetEase more"
+                        ? (!visibleBefore.Contains(candidate) && IsNetEaseMenu(candidate, request.Source) ? 3 : 0)
+                        : GetQQPopupCandidateScore(candidate, controlName, visibleBefore.Contains(candidate));
                     if (controlName == "Application control")
                         score = !visibleBefore.Contains(candidate) &&
                             IsSemanticOwnedPopup(candidate, request.Source, request.ExpectedPopupLabel) ? 3 : 0;
@@ -282,6 +283,23 @@ internal sealed class AccessoryWindowCoordinator
         var title = new StringBuilder(256);
         Native.GetWindowText(candidate, title, title.Capacity);
         return string.Equals(title.ToString(), label, StringComparison.OrdinalIgnoreCase);
+    }
+
+    internal static bool IsNetEaseMenu(IntPtr candidate, IntPtr owner)
+    {
+        if (!PlayerWindows.IsNetEase(owner, 0) || candidate == owner || !Native.IsWindowVisible(candidate) ||
+            PlayerWindows.ClassName(candidate) != "MenuWnd" || SurfaceWindows.GetWindow(candidate, 4) != owner) return false;
+        Native.GetWindowThreadProcessId(owner, out uint ownerPid);
+        Native.GetWindowThreadProcessId(candidate, out uint popupPid);
+        return ownerPid != 0 && ownerPid == popupPid;
+    }
+
+    public void DismissNetEaseMenus(IntPtr owner)
+    {
+        if (owner == IntPtr.Zero || owner != qqWindow) return;
+        foreach (var surface in Surfaces)
+            if (IsNetEaseMenu(surface.Window, owner))
+                PostTransientDismissal(surface.Window, DesktopInputPolicy.ResolveTransientDismissalAction(isMainSurface: false));
     }
 
 	public static int GetQQPopupCandidateScore(IntPtr candidate, string controlName,

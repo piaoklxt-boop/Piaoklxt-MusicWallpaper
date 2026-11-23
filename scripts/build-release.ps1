@@ -75,6 +75,15 @@ Copy-Item (Join-Path $repo 'LICENSE') $portableDir
 Copy-Item (Join-Path $repo 'THIRD-PARTY-NOTICES.md') $portableDir
 Copy-Item (Join-Path $repo 'third_party\ExplorerThemeRuntime') (Join-Path $portableDir 'ExplorerThemeRuntime') -Recurse
 
+$guideDir = Join-Path $portableDir 'docs'
+New-Item -ItemType Directory -Force $guideDir | Out-Null
+Copy-Item (Join-Path $repo 'docs/netease-support.md') $guideDir
+$optionalDir = Join-Path $portableDir 'optional'
+New-Item -ItemType Directory -Force $optionalDir | Out-Null
+Add-Type -AssemblyName System.IO.Compression.FileSystem
+[IO.Compression.ZipFile]::CreateFromDirectory(
+    (Join-Path $repo 'src\NetEaseLyricsColor'), (Join-Path $optionalDir 'netease-lyrics-fill.plugin'))
+
 if (Test-Path -LiteralPath $zipPath) { Remove-Item -LiteralPath $zipPath -Force }
 Compress-Archive -Path (Join-Path $portableDir '*') -DestinationPath $zipPath -CompressionLevel Optimal
 if ($env:GITHUB_OUTPUT) {

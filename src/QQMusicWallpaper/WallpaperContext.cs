@@ -13,7 +13,7 @@ using QQMusicWallpaperThemeSync;
 
 namespace QQMusicWallpaper;
 
-internal sealed class WallpaperContext : ApplicationContext
+internal sealed partial class WallpaperContext : ApplicationContext
 {
     private readonly Func<IntPtr, AccessibleNodeSnapshot, bool, Func<bool>, DirectActionResult> directControlAction = DirectControlActions.Invoke;
     private readonly Func<uint, MediaSessionCommand, long, DirectActionResult> directMediaAction = MediaSessionCommands.Execute;
@@ -30,10 +30,15 @@ internal sealed class WallpaperContext : ApplicationContext
 	private sealed class HiddenWindow : Form
 	{
 		private readonly Action onHotkey;
+        private readonly Action<int> command;
 
-		public HiddenWindow(Action onHotkeyAction)
+		public HiddenWindow(Action onHotkeyAction) : this(onHotkeyAction, null) { }
+
+		public HiddenWindow(Action onHotkeyAction, Action<int> commandAction)
 		{
 			onHotkey = onHotkeyAction;
+            command = commandAction;
+            if (command != null) Text = Program.ControllerWindow;
 			base.ShowInTaskbar = false;
 			base.FormBorderStyle = FormBorderStyle.None;
 			base.Opacity = 0.0;
@@ -46,6 +51,8 @@ internal sealed class WallpaperContext : ApplicationContext
 
 		protected override void WndProc(ref Message message)
 		{
+            if (command != null && Program.CommandMessage != 0 && message.Msg == Program.CommandMessage)
+            { int requested = (int)message.WParam.ToInt64(); BeginInvoke((Action)(() => command(requested))); return; }
 			if (message.Msg == 786 && message.WParam.ToInt32() == 20813)
 			{
 				onHotkey();
@@ -354,13 +361,16 @@ internal sealed class WallpaperContext : ApplicationContext
 		suspended = startSuspended;
 		AppPaths.Ensure();
 		settings = AppSettings.Load();
+		selectedPlayer = PlayerWindows.Parse(settings.Get("WallpaperPlayer"));
 		qqPath = QQMusicLocator.Detect(settings);
 		rendererPath = Path.Combine(AppPaths.BaseDirectory,
 			"Piaoklxt-MusicWallpaperRenderer.exe");
 		StartupManager.ApplyDefault(settings);
 		CleanupOrphanedRenderers();
 		rendererJob = CreateRendererJob();
-		window = new HiddenWindow(OnHotkey);
+		window = new HiddenWindow(OnHotkey, ExecuteCommand);
+        netEaseEvents = new NetEasePageEvents(netEase.StructureHint);
+        netEase.PageChanged += OnNetEasePageChanged;
 		volumeOverlay = new VolumeOverlayForm();
 		volumeOverlay.VolumeRequested += delegate(float level)
 		{
@@ -378,12 +388,12 @@ internal sealed class WallpaperContext : ApplicationContext
 			Log("Could not register Ctrl+Alt+U; Win32=" + Marshal.GetLastWin32Error());
 		}
         ContextMenu contextMenu = new ContextMenu();
-        var wallpaperItem = new MenuItem(L10n.Text("暂停壁纸并恢复 QQ 音乐 (Ctrl+Alt+U)", "Pause wallpaper and restore QQ Music (Ctrl+Alt+U)"), delegate { Toggle(); });
+        var wallpaperItem = new MenuItem(L10n.Text("暂停壁纸并恢复播放器 (Ctrl+Alt+U)", "Pause wallpaper and restore player (Ctrl+Alt+U)"), delegate { Toggle(); });
         contextMenu.MenuItems.Add(wallpaperItem);
         contextMenu.Popup += delegate
         {
             wallpaperItem.Text = enabled
-                ? L10n.Text("暂停壁纸并恢复 QQ 音乐 (Ctrl+Alt+U)", "Pause wallpaper and restore QQ Music (Ctrl+Alt+U)")
+                ? L10n.Text("暂停壁纸并恢复播放器 (Ctrl+Alt+U)", "Pause wallpaper and restore player (Ctrl+Alt+U)")
                 : L10n.Text("启用动态壁纸 (Ctrl+Alt+U)", "Enable wallpaper (Ctrl+Alt+U)");
             wallpaperItem.Checked = enabled;
         };
@@ -415,6 +425,7 @@ internal sealed class WallpaperContext : ApplicationContext
 				}
 			}
 		};
+		contextMenu.MenuItems.Add(BuildPlayerMenu());
 		contextMenu.MenuItems.Add(item);
 		MenuItem startupItem = null;
 		startupItem = new MenuItem(L10n.Text("开机自动启动", "Start with Windows"), delegate
@@ -485,6 +496,7 @@ internal sealed class WallpaperContext : ApplicationContext
 			try
 			{
 				themeContext = new ThemeContext(AppPaths.ThemeDirectory, showTray: false);
+				themeContext.RequestPlayer(selectedPlayer, netEase);
 				if (enabled && embedded && !suspended)
 				{
 					themeContext.RequestBeginWallpaperSession();
@@ -520,6 +532,17 @@ internal sealed class WallpaperContext : ApplicationContext
 		});
 	}
 
+    internal void ExecuteCommand(int command)
+    {
+        if (command == Program.ExitController) { Exit(); return; }
+        if (command == Program.ShowNetEaseWindow) { ShowNativeNetEaseWindow(); return; }
+        if (command == Program.ShowNetEase) SelectPlayer(WallpaperPlayer.NetEase);
+        else if (command == Program.ShowQQ) SelectPlayer(WallpaperPlayer.QQMusic);
+        else if (command != Program.ShowPanel) return;
+        ShowControlPanel();
+        if (command != Program.ShowPanel) controlPanel.ShowPlayerPage();
+    }
+
     private void ShowControlPanel()
     {
         OperationLog.Record(OperationKind.ControlPanel, "requested");
@@ -532,6 +555,8 @@ internal sealed class WallpaperContext : ApplicationContext
         controlPanel = new ControlPanelForm(
             ThemePreferences.Load(Path.Combine(AppPaths.ThemeDirectory, "theme-sync.ini")),
             ExplorerAppearanceSettings.Load(ExplorerAppearanceSettings.SettingsPath));
+        controlPanel.PlayerRequested += SelectPlayer;
+        controlPanel.SetPlayer(selectedPlayer);
         controlPanel.ApplyRequested += (theme, explorer, completed) =>
         {
             var context = themeContext;
@@ -683,6 +708,12 @@ internal sealed class WallpaperContext : ApplicationContext
 			Log("Mouse hook event failed; input released: " + hookFailure);
 		}
 		ShowInteractionFailureIfNeeded();
+        if (selectedPlayer == WallpaperPlayer.NetEase)
+        {
+            var source = embedded && IsCurrentSourceWindow() ? qqWindow : PlayerWindows.NetEaseMain();
+            netEaseEvents?.Bind(source);
+            netEase.Request(source, enabled && !suspended);
+        }
 		if (!enabled || suspended)
 		{
 			return;
@@ -690,7 +721,10 @@ internal sealed class WallpaperContext : ApplicationContext
 		desktopIcons?.RequestRefresh(FindDesktopListView());
 		if (embedded && !IsCurrentSourceWindow())
 		{
-			Log("QQ Music source disappeared; recovering.");
+            Interlocked.Increment(ref playerGeneration);
+            Interlocked.Increment(ref desktopClickSequence);
+            ClearPlayerControls();
+			Log("Selected source disappeared; recovering.");
 			if (themeContext != null)
 			{
 				themeContext.RequestEndWallpaperSession();
@@ -707,13 +741,26 @@ internal sealed class WallpaperContext : ApplicationContext
 			nextEmbedAttempt = DateTime.UtcNow.AddSeconds(3.0);
 			return;
 		}
+        if (embedded && selectedPlayer == WallpaperPlayer.NetEase)
+        {
+            var page = netEase.Latest(qqWindow);
+            if (page == null || !page.IsLyrics)
+            {
+                bool readingNativePage = sourcePresented && IsQQMusicWindow(Native.GetForegroundWindow());
+                DisableWallpaper(showQQ: readingNativePage);
+                return;
+            }
+        }
 		if (embedded)
 		{
 			sourceDesktopPinning?.EnsureAsync(qqWindow, qqWindowProcessId);
 			WatchMouseHook();
 			LogDiagnosticSummary();
-			PruneQQPopupSurfaces();
-			if (!interactionActive) RefreshInteractiveAreasIfDue();
+            PruneQQPopupSurfaces();
+            if (selectedPlayer == WallpaperPlayer.QQMusic)
+            {
+                if (!interactionActive) RefreshInteractiveAreasIfDue();
+            }
 			if (Native.IsIconic(qqWindow))
 			{
 				Log("QQ Music source was minimized; restoring it maximized behind the desktop.");
@@ -735,6 +782,7 @@ internal sealed class WallpaperContext : ApplicationContext
 			IntPtr foregroundWindow = Native.GetForegroundWindow();
 			DateTime now = DateTime.UtcNow;
 			bool foregroundIsQQMusic = IsQQMusicWindow(foregroundWindow);
+            if (sourcePresented && selectedPlayer == WallpaperPlayer.NetEase && now < netEasePresentationGrace) return;
 			if (DesktopInputPolicy.ShouldKeepNativeSurfacePresented(sourcePresented,
 				foregroundIsQQMusic))
 			{
@@ -768,8 +816,25 @@ internal sealed class WallpaperContext : ApplicationContext
 		}
 		else
 		{
+            if (selectedPlayer == WallpaperPlayer.NetEase)
+            {
+                var page = netEase.Latest(intPtr);
+                if (WaitingForNativeComments(intPtr, page) || page?.IsLyrics != true) return;
+            }
 			qqWindow = intPtr;
 			CaptureSourceState();
+            if (selectedPlayer == WallpaperPlayer.NetEase && Native.IsIconic(qqWindow))
+            {
+                Native.ShowWindow(qqWindow, SwShowNoActivate);
+                if (Native.IsIconic(qqWindow))
+                {
+                    // A minimized Chromium host can expose its actual song page
+                    // at virtual coordinates outside its tiny iconic window.
+                    var placement = originalPlacement;
+                    placement.showCmd = SwShowNoActivate;
+                    Native.SetWindowPlacement(qqWindow, ref placement);
+                }
+            }
 			if (!EmbedQQMusic())
 			{
 				nextEmbedAttempt = DateTime.UtcNow.AddSeconds(3.0);
@@ -783,6 +848,7 @@ internal sealed class WallpaperContext : ApplicationContext
 
 	private void TryLaunchQQMusic()
 	{
+        if (selectedPlayer != WallpaperPlayer.QQMusic) return;
 		try
 		{
 			if (QQMusicLocator.IsQQMusic(qqPath))
@@ -811,6 +877,7 @@ internal sealed class WallpaperContext : ApplicationContext
 
 	private IntPtr FindQQMusicMainWindow()
 	{
+        if (selectedPlayer == WallpaperPlayer.NetEase) return PlayerWindows.NetEaseMain();
 		IntPtr best = IntPtr.Zero;
 		long bestArea = 0L;
 		Native.EnumWindows(delegate(IntPtr hwnd, IntPtr data)
@@ -878,6 +945,8 @@ internal sealed class WallpaperContext : ApplicationContext
 				UseShellExecute = false,
 				WorkingDirectory = AppPaths.BaseDirectory
 			};
+            startInfo.EnvironmentVariables["QQMUSIC_WALLPAPER_TARGET_PROCESS"] = PlayerWindows.ProcessName(selectedPlayer) + ".exe";
+            startInfo.EnvironmentVariables["QQMUSIC_WALLPAPER_TARGET_PID"] = qqWindowProcessId.ToString(System.Globalization.CultureInfo.InvariantCulture);
 			startInfo.EnvironmentVariables["QQMUSIC_WALLPAPER_TARGET_HWND"] =
 				qqWindow.ToInt64().ToString(System.Globalization.CultureInfo.InvariantCulture);
 			var appearance = ExplorerAppearanceSettings.Load(ExplorerAppearanceSettings.SettingsPath);
@@ -897,8 +966,8 @@ internal sealed class WallpaperContext : ApplicationContext
 					: Native.WaitForSingleObject(captureReady, 10000u);
 				if (waitResult == 0u && IsRendererAlive())
 				{
-					Log("STAGE 1 PASS: renderer presented the first frame from the untouched QQ Music window.");
-					Log("STAGE 2 START: resizing QQ Music behind the desktop without activation.");
+					Log("STAGE 1 PASS: renderer presented the first frame from the selected player: " + selectedPlayer + ".");
+					Log("STAGE 2 START: resizing the selected player behind the desktop without activation.");
 					if (!KeepSourceMaximizedBehindDesktop())
 					{
 						Log("STAGE 2 FAIL: QQ Music did not reach the verified offscreen desktop size.");
@@ -1075,7 +1144,7 @@ internal sealed class WallpaperContext : ApplicationContext
 		try
 		{
 			RestoreSourceState(showQQ);
-			Log("Restored QQ Music window.");
+			Log("Restored source player window: " + selectedPlayer + ".");
 		}
 		catch (Exception ex)
 		{
@@ -1316,11 +1385,13 @@ internal sealed class WallpaperContext : ApplicationContext
 			{
 				pendingProgressSeekPoint = point;
 				progressPreview?.UpdatePointer(point.X);
+                if (selectedPlayer == WallpaperPlayer.NetEase) KeepNetEaseTimelineVisible(point, workingArea);
 			}
 			if (progressAction == ProgressPointerAction.CommitSeek)
 			{
 				pendingProgressSeekPoint = point;
-				ForwardProgressClick(pendingProgressSeekPoint, workingArea, activeProgressTimeline);
+                if (selectedPlayer == WallpaperPlayer.NetEase) QueueNetEaseSeek(point, activeProgressTimeline);
+                else ForwardProgressClick(pendingProgressSeekPoint, workingArea, activeProgressTimeline);
 				progressSeekActive = false;
 				QueueHideProgressPreview();
 				interactionActive = false;
@@ -1392,7 +1463,12 @@ internal sealed class WallpaperContext : ApplicationContext
 			}
 			lastHoverForwarded = utcNow;
 			desktopIcons?.RequestRefresh();
-			ForwardHoverToSource(point, workingArea);
+            if (selectedPlayer == WallpaperPlayer.NetEase)
+            {
+                if (desktopIcons != null && !desktopIcons.ProtectsPoint(point))
+                    ForwardNetEaseHover(point, workingArea);
+            }
+            else ForwardHoverToSource(point, workingArea);
 			return CallNextMouseHook(code, wParam, lParam);
 		}
 		if (flag)
@@ -1412,6 +1488,9 @@ internal sealed class WallpaperContext : ApplicationContext
 		{
 			return CallNextMouseHook(code, wParam, lParam);
 		}
+        if (selectedPlayer == WallpaperPlayer.NetEase)
+            return RouteNetEase(num, point, workingArea, (short)(mSLLHOOKSTRUCT.mouseData >> 16))
+                ? new IntPtr(1) : CallNextMouseHook(code, wParam, lParam);
 		mouseHookStage = 1;
 		switch (num)
 		{
@@ -2028,7 +2107,7 @@ internal sealed class WallpaperContext : ApplicationContext
 
 	private bool TryInvokeQQControl(params string[] descriptions)
 	{
-		return TryInvokeQQControlSnapshot(qqAccessibilitySnapshot, descriptions);
+		return selectedPlayer == WallpaperPlayer.QQMusic && TryInvokeQQControlSnapshot(qqAccessibilitySnapshot, descriptions);
 	}
 
 	private bool TryInvokeQQControlSnapshot(AccessibleTreeSnapshot snapshot, params string[] descriptions)
@@ -2351,12 +2430,14 @@ internal sealed class WallpaperContext : ApplicationContext
 
 	private void QueueShowVolume()
 	{
+        int generation = playerGeneration;
 		Rectangle[] areas = volumeControlAreas;
 		Rectangle anchor = areas.Length == 0 ? Rectangle.Empty : areas[0];
 		try
 		{
 			window.BeginInvoke((Action)delegate
 			{
+                if (generation != playerGeneration || selectedPlayer != WallpaperPlayer.QQMusic || !IsCurrentSourceWindow()) return;
 				Native.GetWindowThreadProcessId(qqWindow, out var processId);
 				float level;
 				if (processId != 0 && AudioSessionVolume.TryGet(processId, out level))
@@ -2370,6 +2451,7 @@ internal sealed class WallpaperContext : ApplicationContext
 
 	private void QueueAdjustVolume(short wheelDelta)
 	{
+        int generation = playerGeneration;
 		Rectangle[] areas = volumeControlAreas;
 		Rectangle anchor = areas.Length == 0 ? Rectangle.Empty : areas[0];
 		float delta = wheelDelta / 120f * 0.05f;
@@ -2377,6 +2459,7 @@ internal sealed class WallpaperContext : ApplicationContext
 		{
 			window.BeginInvoke((Action)delegate
 			{
+                if (generation != playerGeneration || selectedPlayer != WallpaperPlayer.QQMusic || !IsCurrentSourceWindow()) return;
 				Native.GetWindowThreadProcessId(qqWindow, out var processId);
 				float applied;
 				if (processId != 0 && AudioSessionVolume.TryAdjust(processId, delta, out applied))
@@ -2390,12 +2473,14 @@ internal sealed class WallpaperContext : ApplicationContext
 
 	private void QueueShowPlaybackModes()
 	{
+        int generation = playerGeneration;
 		Rectangle[] areas = playbackModeControlAreas;
 		Rectangle anchor = areas.Length == 0 ? Rectangle.Empty : areas[0];
 		try
 		{
 			window.BeginInvoke((Action)delegate
 			{
+                if (generation != playerGeneration || selectedPlayer != WallpaperPlayer.QQMusic) return;
 				playbackModeOverlay.ShowModes(anchor, currentPlaybackMode);
 			});
 		}
@@ -2405,12 +2490,14 @@ internal sealed class WallpaperContext : ApplicationContext
 	private void QueueSetPlaybackMode(string requestedMode)
 	{
 		if (string.IsNullOrWhiteSpace(requestedMode)) return;
+        int generation = playerGeneration;
 		ThreadPool.QueueUserWorkItem(delegate
 		{
 			bool applied = false;
 			try
 			{
-				applied = TrySetPlaybackModeThroughCommand(requestedMode);
+				if (generation != playerGeneration || selectedPlayer != WallpaperPlayer.QQMusic) return;
+                applied = TrySetPlaybackModeThroughCommand(requestedMode);
 				if (applied)
 				{
 					currentPlaybackMode = requestedMode;
@@ -2427,6 +2514,7 @@ internal sealed class WallpaperContext : ApplicationContext
 
 	private bool TrySetPlaybackModeThroughCommand(string requestedMode)
 	{
+        if (selectedPlayer != WallpaperPlayer.QQMusic) return false;
 		int modeValue;
 		switch (requestedMode)
 		{
@@ -2463,6 +2551,7 @@ internal sealed class WallpaperContext : ApplicationContext
 
 	private void RefreshInteractiveAreasIfDue()
 	{
+        if (selectedPlayer != WallpaperPlayer.QQMusic) return;
 		if (!DesktopInputPolicy.ShouldRefreshAccessibility(
 			Accessories.Surfaces.Length > 0)) return;
 		if (DateTime.UtcNow < nextAccessibilityRefresh ||
@@ -2484,7 +2573,7 @@ internal sealed class WallpaperContext : ApplicationContext
 				AccessibleTreeSnapshot snapshot =
 					QQMusicAccessibility.CaptureSnapshot(source);
 				Rectangle[] areas = new Rectangle[0];
-				if (source == qqWindow)
+				if (selectedPlayer == WallpaperPlayer.QQMusic && source == qqWindow)
 				{
 					if (Native.GetWindowRect(source, out var sourceRect))
 					{
@@ -2995,13 +3084,17 @@ internal sealed class WallpaperContext : ApplicationContext
 
 	private void QueueMediaButton(byte key)
 	{
+        int generation = playerGeneration;
+        IntPtr source = qqWindow;
 		ThreadPool.QueueUserWorkItem(delegate
 		{
+			if (generation != playerGeneration || selectedPlayer != WallpaperPlayer.QQMusic || source != qqWindow) return;
 			if (ExecuteMediaButton(key)) nextAccessibilityRefresh = DateTime.MinValue;
         });
     }
     private DirectActionResult TryMediaAction(MediaSessionCommand command, long ticks)
     {
+        if (selectedPlayer != WallpaperPlayer.QQMusic) return DirectActionResult.Rejected;
         if (directMediaAction == null) return DirectActionResult.Unsupported;
         if (!IsCurrentSourceWindow()) return DirectActionResult.Rejected;
         return directMediaAction(qqWindowProcessId, command, ticks);
@@ -3371,6 +3464,9 @@ internal sealed class WallpaperContext : ApplicationContext
 		if (!exiting)
 		{
 			exiting = true;
+            netEaseEvents?.Dispose();
+            if (netEase != null) netEase.PageChanged -= OnNetEasePageChanged;
+			netEase?.Reset();
 			sourceDesktopPinning?.Dispose();
 			enabled = false;
 			DisableWallpaper(showQQ: true);

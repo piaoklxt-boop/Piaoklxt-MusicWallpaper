@@ -1,6 +1,7 @@
 using System;
 using System.Diagnostics;
 using System.IO;
+using System.Runtime.InteropServices;
 using System.Threading;
 using System.Windows.Forms;
 
@@ -8,6 +9,10 @@ namespace QQMusicWallpaper;
 
 internal static class Program
 {
+    internal const string ControllerWindow = "Piaoklxt-MusicWallpaper.Controller.Commands";
+    [DllImport("user32", CharSet=CharSet.Unicode)] private static extern uint RegisterWindowMessage(string message);
+    internal static readonly uint CommandMessage = RegisterWindowMessage(ControllerWindow + ".v1");
+    internal const int ShowPanel = 1, ShowNetEase = 2, ShowQQ = 3, ExitController = 4, ShowNetEaseWindow = 5;
 	private static Mutex instanceMutex;
 
 	[STAThread]
@@ -29,18 +34,27 @@ internal static class Program
 		{
 			return;
 		}
+        int command = Array.IndexOf(args, "--player=netease") >= 0 ? ShowNetEase :
+            Array.IndexOf(args, "--player=qqmusic") >= 0 ? ShowQQ :
+            Array.IndexOf(args, "--exit") >= 0 ? ExitController :
+            Array.IndexOf(args, "--show-netease-window") >= 0 ? ShowNetEaseWindow : ShowPanel;
 		instanceMutex = new Mutex(initiallyOwned: true,
 			"Local\\PiaoklxtMusicWallpaper.Controller", out var createdNew);
 		if (!createdNew)
 		{
+            IntPtr target = Native.FindWindow(null, ControllerWindow);
+            if (target != IntPtr.Zero) Native.PostMessage(target, CommandMessage, new IntPtr(command), IntPtr.Zero);
 			return;
 		}
+        if (command == ExitController || command == ShowNetEaseWindow) return;
 		OperationLog.Start();
 		Application.EnableVisualStyles();
 		Application.SetCompatibleTextRenderingDefault(defaultValue: false);
 		try
 		{
-			Application.Run(new WallpaperContext(Array.IndexOf(args, "--start-suspended") >= 0));
+			var controller = new WallpaperContext(Array.IndexOf(args, "--start-suspended") >= 0);
+            if (Array.IndexOf(args, "--panel") >= 0 || command != ShowPanel) controller.ExecuteCommand(command);
+            Application.Run(controller);
 		}
 		catch (Exception ex)
 		{

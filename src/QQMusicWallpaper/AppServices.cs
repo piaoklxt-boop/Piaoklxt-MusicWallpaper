@@ -12,7 +12,7 @@ namespace QQMusicWallpaper;
 
 internal static class AppInfo
 {
-	public const string Version = "1.5.3";
+	public const string Version = "1.6.3";
 	public const string RepositoryUrl = "https://github.com/piaoklxt-boop/Piaoklxt-MusicWallpaper";
 	public const string ReleasesUrl = RepositoryUrl + "/releases";
 	public const string LatestReleaseApi =
@@ -173,7 +173,8 @@ internal sealed class AppSettings
 		var lines = new List<string>();
 		foreach (var pair in values) lines.Add(pair.Key + "=" + pair.Value);
 		lines.Sort(StringComparer.OrdinalIgnoreCase);
-		File.WriteAllLines(AppPaths.SettingsPath, lines.ToArray());
+		AppearanceIni.WriteAtomic(AppPaths.SettingsPath, string.Join(Environment.NewLine, lines.ToArray()) + Environment.NewLine,
+            new System.Text.UTF8Encoding(false));
 		Exists = true;
 	}
 }

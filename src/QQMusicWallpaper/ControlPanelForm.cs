@@ -41,6 +41,9 @@ internal sealed class ControlPanelForm : Form
     private readonly Label status = new Label { Name = "Status", AutoSize = true, Dock = DockStyle.Fill, Padding = new Padding(0, 8, 0, 8) };
     private readonly TabControl tabs = new TabControl { Dock = DockStyle.Fill, Name = "SettingsTabs", Multiline = true };
     private readonly ThemePreview preview = new ThemePreview();
+    private readonly ComboBox playerChoice = new ComboBox { Name = "WallpaperPlayer", Dock = DockStyle.Top, DropDownStyle = ComboBoxStyle.DropDownList };
+    private TabPage playerTab;
+    internal event Action<WallpaperPlayer> PlayerRequested;
     private readonly Label paletteHint = Hint("");
     private bool loading;
     private bool applying;
@@ -76,7 +79,7 @@ internal sealed class ControlPanelForm : Form
         ShowIcon = false;
         FormClosed += delegate { OperationLog.Record(OperationKind.ControlPanel, "closed"); };
         BackColor = Color.FromArgb(244, 247, 248);
-        foreach (var combo in new[] { header, palette, tone })
+        foreach (var combo in new[] { header, palette, tone, playerChoice })
         {
             combo.Margin = new Padding(0, 4, 0, 12);
             combo.MinimumSize = new Size(0, combo.PreferredHeight);
@@ -105,6 +108,12 @@ internal sealed class ControlPanelForm : Form
         tabs.TabPages.Add(officePage.Item1);
         tabs.TabPages.Add(generalPage.Item1);
         tabs.TabPages.Add(qqPage.Item1);
+        playerTab = qqPage.Item1;
+        Add(qqPage.Item2, Section("壁纸播放器"));
+        playerChoice.Items.AddRange(new object[] { "QQ 音乐", "网易云音乐" });
+        playerChoice.SelectedIndex = 0;
+        playerChoice.SelectionChangeCommitted += delegate { PlayerRequested?.Invoke((WallpaperPlayer)playerChoice.SelectedIndex); };
+        Add(qqPage.Item2, playerChoice);
         Add(qqPage.Item2, qqMusic);
         Add(qqPage.Item2, lyricsOnly);
         Add(qqPage.Item2, SliderRow("颜色强度", qqMusicTint, "%"));
@@ -235,6 +244,19 @@ internal sealed class ControlPanelForm : Form
         row.Controls.Add(value, 2, 0);
         return row;
     }
+
+    internal void SetPlayer(WallpaperPlayer player)
+    {
+        bool cloud = player == WallpaperPlayer.NetEase;
+        playerChoice.SelectedIndex = (int)player;
+        playerTab.Text = cloud ? "网易云音乐" : "QQ 音乐";
+        qqMusic.Text = playerTab.Text + "跟随统一主题配色";
+        preview.Player = player;
+        preview.Invalidate();
+        lyricsOnly.Visible = !cloud;
+    }
+
+    internal void ShowPlayerPage() { tabs.SelectedTab = playerTab; }
 
     private void LoadValues(ThemePreferences theme, ExplorerAppearanceSettings explorer)
     {

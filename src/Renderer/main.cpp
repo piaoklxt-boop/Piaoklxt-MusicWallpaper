@@ -87,6 +87,19 @@ HWND FindTargetWindow(wchar_t const* targetProcessName)
     return state.window;
 }
 
+bool MatchesCaptureSource(HWND window, DWORD expectedPid, wchar_t const* expectedName)
+{
+    DWORD pid{};
+    GetWindowThreadProcessId(window, &pid);
+    if (!pid || pid != expectedPid) return false;
+    wil::unique_handle process(OpenProcess(PROCESS_QUERY_LIMITED_INFORMATION, FALSE, pid));
+    wchar_t path[MAX_PATH]{};
+    DWORD size = ARRAYSIZE(path);
+    if (!process || !QueryFullProcessImageNameW(process.get(), 0, path, &size)) return false;
+    auto name = wcsrchr(path, L'\\');
+    return _wcsicmp(name ? name + 1 : path, expectedName) == 0;
+}
+
 void EnableCaptureRedirection(HWND window)
 {
     auto exStyle = GetWindowLongPtrW(window, GWL_EXSTYLE);
@@ -132,7 +145,19 @@ int __stdcall WinMain(HINSTANCE, HINSTANCE, PSTR, int)
     target.Root(root);
 
     wchar_t targetProcessName[MAX_PATH] = L"QQMusic.exe";
-    GetEnvironmentVariableW(L"QQMUSIC_WALLPAPER_TEST_PROCESS", targetProcessName, ARRAYSIZE(targetProcessName));
+    wchar_t provider[MAX_PATH]{};
+    DWORD providerSize = GetEnvironmentVariableW(L"QQMUSIC_WALLPAPER_TARGET_PROCESS", provider, ARRAYSIZE(provider));
+    if (providerSize)
+    {
+        if (providerSize >= ARRAYSIZE(provider) || (_wcsicmp(provider, L"QQMusic.exe") && _wcsicmp(provider, L"cloudmusic.exe"))) return 2;
+        wcscpy_s(targetProcessName, provider);
+    }
+    else
+    {
+        wchar_t fixture[MAX_PATH]{};
+        DWORD length = GetEnvironmentVariableW(L"QQMUSIC_WALLPAPER_TEST_PROCESS", fixture, ARRAYSIZE(fixture));
+        if (length && length < ARRAYSIZE(fixture)) wcscpy_s(targetProcessName, fixture);
+    }
     HWND qqMusic = nullptr;
     wchar_t targetHwndText[32] = {};
     if (GetEnvironmentVariableW(L"QQMUSIC_WALLPAPER_TARGET_HWND", targetHwndText,
@@ -140,12 +165,15 @@ int __stdcall WinMain(HINSTANCE, HINSTANCE, PSTR, int)
     {
         auto value = _wcstoui64(targetHwndText, nullptr, 10);
         auto exactWindow = reinterpret_cast<HWND>(static_cast<ULONG_PTR>(value));
-        if (IsWindow(exactWindow)) qqMusic = exactWindow;
+        wchar_t pidText[24]{};
+        GetEnvironmentVariableW(L"QQMUSIC_WALLPAPER_TARGET_PID", pidText, ARRAYSIZE(pidText));
+        DWORD expectedPid = wcstoul(pidText, nullptr, 10);
+        if (IsWindow(exactWindow) && (!providerSize || MatchesCaptureSource(exactWindow, expectedPid, targetProcessName))) qqMusic = exactWindow;
     }
-    if (!qqMusic) qqMusic = FindTargetWindow(targetProcessName);
+    else if (!providerSize) qqMusic = FindTargetWindow(targetProcessName);
     if (!qqMusic)
     {
-        RuntimeLog(L"exit=2 QQ Music window not found");
+        RuntimeLog(L"exit=2 selected player window unavailable");
         return 2;
     }
     if (_wcsicmp(targetProcessName, L"QQMusic.exe") == 0) EnableCaptureRedirection(qqMusic);
@@ -162,7 +190,7 @@ int __stdcall WinMain(HINSTANCE, HINSTANCE, PSTR, int)
     app->IsBorderRequired(false);
     // Include QQ Music's comments, menus and other secondary windows in the
     // captured main-window texture when the current Windows build supports it.
-    if (winrt::Windows::Foundation::Metadata::ApiInformation::IsPropertyPresent(
+    if (_wcsicmp(targetProcessName, L"QQMusic.exe") == 0 && winrt::Windows::Foundation::Metadata::ApiInformation::IsPropertyPresent(
         winrt::name_of<winrt::GraphicsCaptureSession>(), L"IncludeSecondaryWindows"))
     {
         app->IncludeSecondaryWindows(true);
