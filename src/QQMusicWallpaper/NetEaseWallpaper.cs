@@ -63,11 +63,13 @@ internal sealed partial class WallpaperContext
         {
             qq.Checked = selectedPlayer == WallpaperPlayer.QQMusic;
             cloud.Checked = !qq.Checked;
-            showSource.Enabled = cloud.Checked && embedded;
+            var source = NativeNetEaseTarget();
+            showSource.Enabled = source != IntPtr.Zero;
             if (qq.Checked) status.Text = embedded ? "QQ 音乐壁纸已连接" : "等待 QQ 音乐壁纸";
             else if (!enabled || suspended) status.Text = "网易云壁纸已暂停";
             else if (embedded) status.Text = "网易云歌词壁纸已连接";
-            else if (PlayerWindows.NetEaseMain() == IntPtr.Zero) status.Text = "等待打开网易云音乐";
+            else if (source == IntPtr.Zero) status.Text = "等待打开网易云音乐";
+            else if (!Native.IsWindowVisible(source)) status.Text = "网易云原窗口已隐藏";
             else status.Text = "等待歌曲详情页（需启用客户端无障碍）";
         };
         return menu;
@@ -75,13 +77,27 @@ internal sealed partial class WallpaperContext
 
     private DateTime netEasePresentationGrace;
 
+    private IntPtr NativeNetEaseTarget()
+    {
+        if (selectedPlayer != WallpaperPlayer.NetEase) return IntPtr.Zero;
+        if (!embedded) return PlayerWindows.FindNetEaseMain(true);
+        return IsCurrentSourceWindow() && PlayerWindows.IsNetEase(qqWindow, qqWindowProcessId) ? qqWindow : IntPtr.Zero;
+    }
+
     private void ShowNativeNetEaseWindow()
     {
-        if (selectedPlayer != WallpaperPlayer.NetEase || !embedded || !IsCurrentSourceWindow()) return;
-        PresentSourceWindow();
-        if (!Native.SetForegroundWindow(qqWindow))
+        var source = NativeNetEaseTarget();
+        if (source == IntPtr.Zero) return;
+        if (embedded) PresentSourceWindow();
+        else
         {
-            netEasePresentationGrace = DateTime.UtcNow.AddSeconds(3);
+            netEase.KeepOriginalPage(source);
+            if (Native.IsIconic(source)) Native.ShowWindow(source, 9);
+            else if (!Native.IsWindowVisible(source)) Native.ShowWindow(source, 5);
+        }
+        if (!Native.SetForegroundWindow(source))
+        {
+            if (embedded) netEasePresentationGrace = DateTime.UtcNow.AddSeconds(3);
             tray.ShowBalloonTip(2500, "网易云音乐", "点击任务栏上的网易云音乐即可操作原窗口。", ToolTipIcon.Info);
         }
     }

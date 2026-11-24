@@ -19,6 +19,58 @@ internal static class NetEaseRegression
             Require(PlayerWindows.Parse(null) == WallpaperPlayer.QQMusic && PlayerWindows.Parse("other") == WallpaperPlayer.QQMusic);
             Require(PlayerWindows.Parse("NetEase") == WallpaperPlayer.NetEase);
         });
+        run("NetEase original window cancels an automatic expansion already in flight", () =>
+        {
+            using var inAction = new ManualResetEvent(false);
+            using var resume = new ManualResetEvent(false);
+            using var firstFinished = new ManualResetEvent(false);
+            using var nextPlayerOpened = new ManualResetEvent(false);
+            var first = new IntPtr(71);
+            int calls = 0, delivered = 0;
+            var monitor = new NetEaseMonitor(hwnd =>
+            {
+                var result = new NetEasePage { Window = hwnd };
+                result.Controls.Add(NetEaseControl.OpenLyrics, new Rectangle(1, 1, 12, 12));
+                result.Controls.Add(NetEaseControl.Play, new Rectangle(16, 1, 12, 12));
+                return result;
+            }, (hwnd, control, current) =>
+            {
+                Interlocked.Increment(ref calls);
+                if (hwnd == first) { inAction.Set(); resume.WaitOne(2000); }
+                bool valid = current();
+                if (valid) Interlocked.Increment(ref delivered);
+                if (hwnd == first) firstFinished.Set(); else if (valid) nextPlayerOpened.Set();
+                return valid;
+            });
+            try
+            {
+                monitor.Request(first, true);
+                Require(inAction.WaitOne(2000));
+                monitor.KeepOriginalPage(first);
+                resume.Set();
+                Require(firstFinished.WaitOne(2000));
+                Require(SpinWait.SpinUntil(() => { monitor.Request(first, true); return monitor.Latest(first) != null; }, 2000));
+                Require(calls == 1 && delivered == 0);
+                Require(SpinWait.SpinUntil(() => { monitor.Request(new IntPtr(72), true); return nextPlayerOpened.WaitOne(0); }, 2000));
+                Require(calls == 2 && delivered == 1);
+            }
+            finally { resume.Set(); monitor.Reset(); }
+        });
+        run("NetEase original window command ignores QQ selection and a lost embedded source", () =>
+        {
+            var controller = (WallpaperContext)FormatterServices.GetUninitializedObject(typeof(WallpaperContext));
+            GC.SuppressFinalize(controller);
+            using var menu = (MenuItem)Program.Invoke(controller, "BuildPlayerMenu");
+            foreach (var player in new[] { WallpaperPlayer.QQMusic, WallpaperPlayer.NetEase })
+            {
+                Program.SetField(controller, "selectedPlayer", player);
+                Program.SetField(controller, "embedded", player == WallpaperPlayer.NetEase);
+                typeof(MenuItem).GetMethod("OnPopup", System.Reflection.BindingFlags.Instance |
+                    System.Reflection.BindingFlags.NonPublic).Invoke(menu, new object[] { EventArgs.Empty });
+                Require(!menu.MenuItems[4].Enabled);
+                Program.Invoke(controller, "ShowNativeNetEaseWindow");
+            }
+        });
         run("NetEase uses only opaque native button fills including pure white", () =>
         {
             Require(NetEaseAccessibility.ParseFill("rgb(255, 255, 255)").ToArgb() == Color.White.ToArgb());

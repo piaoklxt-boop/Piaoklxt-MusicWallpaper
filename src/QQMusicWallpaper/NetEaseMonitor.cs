@@ -34,6 +34,18 @@ internal sealed class NetEaseMonitor
         }
     }
 
+    // An explicit request to visit the original window takes precedence over
+    // an automatic expansion that may still be waiting on the provider.
+    internal void KeepOriginalPage(IntPtr window)
+    {
+        lock (gate)
+        {
+            Reset();
+            source = window;
+            opened = true;
+        }
+    }
+
     internal NetEasePage Latest(IntPtr window)
     {
         lock (gate)

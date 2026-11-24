@@ -35,15 +35,31 @@ internal static class PlayerWindows
 
     internal static IntPtr NetEaseMain()
     {
-        IntPtr result = IntPtr.Zero;
+        return FindNetEaseMain(false);
+    }
+
+    internal static IntPtr FindNetEaseMain(bool includeHidden)
+    {
+        IntPtr visible = IntPtr.Zero, hidden = IntPtr.Zero;
+        int visibleCount = 0, hiddenCount = 0;
         Native.EnumWindows((hwnd, unused) =>
         {
-            if (!Native.IsWindowVisible(hwnd) || !IsNetEase(hwnd, 0)) return true;
-            if (result != IntPtr.Zero) { result = IntPtr.Zero; return false; }
-            result = hwnd;
+            bool shown = Native.IsWindowVisible(hwnd);
+            if ((!shown && !includeHidden) || !IsNetEase(hwnd, 0)) return true;
+            if (shown)
+            {
+                visible = hwnd;
+                return ++visibleCount == 1;
+            }
+            if (Native.GetWindowLongPtr(hwnd, -8) == IntPtr.Zero && BrowserWidget(hwnd) != IntPtr.Zero)
+            {
+                hidden = hwnd;
+                hiddenCount++;
+            }
             return true;
         }, IntPtr.Zero);
-        return result;
+        if (visibleCount != 0) return visibleCount == 1 ? visible : IntPtr.Zero;
+        return hiddenCount == 1 ? hidden : IntPtr.Zero;
     }
 
     internal static bool LaunchAccessible()
