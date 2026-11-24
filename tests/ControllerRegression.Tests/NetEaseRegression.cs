@@ -187,6 +187,34 @@ internal static class NetEaseRegression
             Require(!Click(1, 8, 4, 30) && !Click(1, 8, 6, 30) && !Click(2, 8, 7, 30));
             Require(!Click(2, 8, 8, 300) && Click(2, 8, 9, 300));
         });
+        run("NetEase slows polling only for consecutive bare lyrics in the same source geometry", () =>
+        {
+            var bounds = new Rectangle(-2176, 0, 1920, 1032);
+            NetEasePage Bare()
+            {
+                var result = new NetEasePage { Window = new IntPtr(21), Widget = new IntPtr(22),
+                    ProcessId = 23, HasSongPage = true, SourceBounds = bounds };
+                result.Controls.Add(NetEaseControl.Lyrics, bounds);
+                return result;
+            }
+            var previous = Bare();
+            var current = Bare();
+            Require(!NetEaseMonitor.CanSlowRefresh(null, current) && NetEaseMonitor.CanSlowRefresh(previous, current));
+            foreach (var item in new[] { NetEaseControl.Progress, NetEaseControl.Play, NetEaseControl.StylePanel, NetEaseControl.LyricTime })
+            {
+                current.Controls.Add(item, bounds);
+                Require(!NetEaseMonitor.CanSlowRefresh(previous, current) && !NetEaseMonitor.CanSlowRefresh(current, previous));
+                current.Controls.Remove(item);
+            }
+            current.Minimized = true;
+            Require(!NetEaseMonitor.CanSlowRefresh(previous, current));
+            current.Minimized = false;
+            current.SourceBounds = new Rectangle(0, 0, 1920, 1032);
+            Require(!NetEaseMonitor.CanSlowRefresh(previous, current));
+            current.SourceBounds = bounds;
+            current.Widget = new IntPtr(24);
+            Require(!NetEaseMonitor.CanSlowRefresh(previous, current));
+        });
         run("NetEase scroll schedules a trailing read while the original scan is busy", () =>
         {
             using var entered = new ManualResetEvent(false);

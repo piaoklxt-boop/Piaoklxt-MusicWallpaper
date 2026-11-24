@@ -85,12 +85,27 @@ internal sealed class NetEaseMonitor
         }
     }
 
+    // The 750 ms maintenance timer observes the idle deadline on its third tick.
+    // Keep the three-second snapshot expiry and all input hints independent of it.
+    internal static bool CanSlowRefresh(NetEasePage previous, NetEasePage current)
+    {
+        return QuietLyrics(previous) && QuietLyrics(current) &&
+            previous.Window == current.Window && previous.Widget == current.Widget &&
+            previous.ProcessId == current.ProcessId && previous.SourceBounds == current.SourceBounds;
+    }
+
+    private static bool QuietLyrics(NetEasePage snapshot)
+    {
+        return snapshot?.IsLyrics == true && !snapshot.Minimized && snapshot.Controls.Count == 1;
+    }
+
     private void StartScan(IntPtr window, int delay)
     {
         if (busy) return;
         int epoch = generation;
         busy = true;
-        next = clock.ElapsedMilliseconds + 1450;
+        long started = clock.ElapsedMilliseconds;
+        next = started + 1450;
         ThreadPool.QueueUserWorkItem(_ =>
         {
             try
@@ -106,8 +121,10 @@ internal sealed class NetEaseMonitor
                     // verified result only until its existing deadline.
                     if (result == null) return;
                     changed = (page?.IsLyrics == true) != result.IsLyrics;
-                    page = result;
                     completed = clock.ElapsedMilliseconds;
+                    if (delay == 0 && completed - started < 350 && CanSlowRefresh(page, result))
+                        next = started + 2100;
+                    page = result;
                     if (result.HasSongPage) opened = true;
                     expand = !opened && allowOpen && result.Controls.ContainsKey(NetEaseControl.OpenLyrics) &&
                         result.Controls.ContainsKey(NetEaseControl.Play);
