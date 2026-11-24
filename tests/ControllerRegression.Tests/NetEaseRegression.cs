@@ -25,6 +25,40 @@ internal static class NetEaseRegression
             Require(NetEaseAccessibility.ParseFill("#ff1533").ToArgb() == Color.FromArgb(255, 21, 51).ToArgb());
             Require(NetEaseAccessibility.ParseFill("rgba(120,5,6,0)").IsEmpty && NetEaseAccessibility.ParseFill("").IsEmpty);
         });
+        run("NetEase accepts a unique lyrics fill while the toolbar is hidden and rejects ordinary pages", () =>
+        {
+            var page = new NetEasePage { HasSongPage = true };
+            var rect = new Rectangle(10, 10, 20, 20);
+            page.Controls.Add(NetEaseControl.Lyrics, rect);
+            page.ResolveButtonFill(Color.Crimson, 1);
+            Require(page.ButtonFill.ToArgb() == Color.Crimson.ToArgb());
+            page.ResolveButtonFill(Color.Blue, 2);
+            Require(page.ButtonFill.IsEmpty);
+            page.Controls.Add(NetEaseControl.Play, rect);
+            page.ButtonFill = Color.Red; page.ResolveButtonFill(Color.Blue, 1);
+            Require(page.ButtonFill.ToArgb() == Color.Red.ToArgb());
+            page.HasSongPage = false; page.ResolveButtonFill(Color.Blue, 1);
+            Require(page.ButtonFill.IsEmpty);
+            Require(NetEaseAccessibility.ParseButtonBackground("#102030", "none", "1.0").ToArgb() == Color.FromArgb(16, 32, 48).ToArgb());
+            Require(NetEaseAccessibility.ParseButtonBackground("#102030", "linear-gradient(red, blue)", "1").IsEmpty);
+            Require(NetEaseAccessibility.ParseButtonBackground("#102030", "none", "0.4").IsEmpty);
+            Require(NetEaseAccessibility.ParseButtonBackground("#102030", "", "").IsEmpty);
+        });
+        run("Switching players updates single-color guidance on an open control panel", () =>
+        {
+            foreach (var palette in new[] { ThemePalette.Artwork, ThemePalette.MonochromeGradient })
+            {
+                using var form = new ControlPanelForm(new ThemePreferences { Palette = palette }, new ExplorerAppearanceSettings());
+                var hint = (Label)typeof(ControlPanelForm).GetField("paletteHint",
+                    System.Reflection.BindingFlags.NonPublic | System.Reflection.BindingFlags.Instance).GetValue(form);
+                form.SetPlayer(WallpaperPlayer.QQMusic);
+                string qq = hint.Text;
+                form.SetPlayer(WallpaperPlayer.NetEase);
+                Require(hint.Text.Contains("网易云歌词页播放键") && hint.Text.Contains("上次确认"));
+                form.SetPlayer(WallpaperPlayer.QQMusic);
+                Require(hint.Text == qq);
+            }
+        });
         run("NetEase rejects stale plugin properties and keeps its cache independent of QQ", () =>
         {
             var now = new DateTime(2026, 1, 1, 0, 0, 0, DateTimeKind.Utc);

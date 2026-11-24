@@ -55,6 +55,13 @@ internal sealed class NetEasePage
     internal bool QueueHasBackdrop;
     internal bool IsLyrics { get { return HasSongPage && Controls.ContainsKey(NetEaseControl.Lyrics); } }
 
+    internal void ResolveButtonFill(Color pluginFill, int pluginFields)
+    {
+        if (!IsLyrics) { ButtonFill = Color.Empty; return; }
+        if (!Controls.ContainsKey(NetEaseControl.Play)) ButtonFill = Color.Empty;
+        if (ButtonFill.IsEmpty && pluginFields == 1) ButtonFill = pluginFill;
+    }
+
     internal bool NeedsNativeStyleWindow => HasSongPage && !IsLyrics && !Minimized && StyleHasBackdrop &&
         Controls.ContainsKey(NetEaseControl.StylePanel) && StyleOptions.Count != 0;
 
@@ -119,7 +126,7 @@ internal static class NetEaseAccessibility
 
     private static readonly string[] attributes = { "id", "data-testid", "aria-label", "role" };
     private static readonly short[] namespaces = new short[4];
-    private static readonly string[] background = { "background-color" };
+    private static readonly string[] background = { "background-color", "background-image", "opacity" };
 
     internal static NetEasePage Read(IntPtr window)
     { return new Scan().Run(window); }
@@ -217,6 +224,12 @@ internal static class NetEaseAccessibility
         return Color.FromArgb(r, g, b);
     }
 
+    internal static Color ParseButtonBackground(string color, string image, string opacity)
+    {
+        return image == "none" && double.TryParse(opacity, NumberStyles.Float, CultureInfo.InvariantCulture, out var alpha) && alpha == 1
+            ? ParseFill(color) : Color.Empty;
+    }
+
     internal static Color ParsePluginFill(string property, DateTime utcNow)
     {
         if (string.IsNullOrEmpty(property) || property.Length > 22) return Color.Empty;
@@ -254,8 +267,7 @@ internal static class NetEaseAccessibility
             Visit(obj as IAccessible, 0, false, false, false);
             if (expired || !PlayerWindows.IsNetEase(window, page.ProcessId) || !Native.GetWindowRect(window, out var after) ||
                 before.Left != after.Left || before.Top != after.Top || before.Right != after.Right || before.Bottom != after.Bottom) return null;
-            if (!page.IsLyrics || !page.Controls.ContainsKey(NetEaseControl.Play)) page.ButtonFill = Color.Empty;
-            else if (page.ButtonFill.IsEmpty && pluginFields == 1) page.ButtonFill = pluginFill;
+            page.ResolveButtonFill(pluginFill, pluginFields);
             return page;
         }
 
@@ -377,8 +389,9 @@ internal static class NetEaseAccessibility
                         if (control == NetEaseControl.Order || control == NetEaseControl.Play) ReadGlyph(node, control, 0);
                         if (control == NetEaseControl.Play)
                         {
-                            var style = new string[1];
-                            if (dom.NamedStyles(1, 0, background, style) == 0) page.ButtonFill = ParseFill(style[0]);
+                            var style = new string[background.Length];
+                            if (dom.NamedStyles((ushort)background.Length, 0, background, style) == 0)
+                                page.ButtonFill = ParseButtonBackground(style[0], style[1], style[2]);
 
                         }
                         return;

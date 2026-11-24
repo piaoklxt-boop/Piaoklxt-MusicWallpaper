@@ -18,8 +18,10 @@ plugin.onLoad(() => {
     function publish() {
         const page = document.getElementById("page_pc_songplay");
         if (!visible(page) || !visible(page.querySelector("#mod_pc_lyric_record"))) { clear(); return; }
-        const candidates = Array.from(document.querySelectorAll(
-            '#page_pc_mini_bar #btn_pc_minibar_play[data-testid="tid_playbar_play_btn"]')).filter(visible);
+        const buttons = Array.from(document.querySelectorAll(
+            '#page_pc_mini_bar button#btn_pc_minibar_play[data-testid="tid_playbar_play_btn"]')).filter(node => node.isConnected);
+        // The stock toolbar may hide its only button while the lyrics stay open.
+        const candidates = buttons.length === 1 ? buttons : buttons.filter(visible);
         if (candidates.length !== 1) { clear(); return; }
         const style = getComputedStyle(candidates[0]);
         const color = /^rgba?\(\s*(\d+)\s*,\s*(\d+)\s*,\s*(\d+)(?:\s*,\s*([.\d]+))?\s*\)$/.exec(style.backgroundColor);

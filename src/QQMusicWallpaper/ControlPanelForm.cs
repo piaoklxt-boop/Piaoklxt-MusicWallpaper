@@ -252,7 +252,7 @@ internal sealed class ControlPanelForm : Form
         playerTab.Text = cloud ? "网易云音乐" : "QQ 音乐";
         qqMusic.Text = playerTab.Text + "跟随统一主题配色";
         preview.Player = player;
-        preview.Invalidate();
+        UpdatePreview();
         lyricsOnly.Visible = !cloud;
     }
 
@@ -300,6 +300,12 @@ internal sealed class ControlPanelForm : Form
         preview.Palette = (ThemePalette)Math.Max(0, palette.SelectedIndex);
         preview.Tone = (ThemeTone)Math.Max(0, tone.SelectedIndex);
         preview.Invalidate();
+        if (preview.Player == WallpaperPlayer.NetEase && ThemePaletteColors.UsesPlaybackColor(preview.Palette))
+        {
+            paletteHint.Text = (palette.SelectedIndex == 5 ? "渐变基色取自网易云歌词页播放键。" : "单色取自网易云歌词页播放键的填充色。") +
+                "读不到时沿用上次确认的颜色，首次使用显示壁纸原画。";
+            return;
+        }
         paletteHint.Text = palette.SelectedIndex == 5 ? "同一基色从深色到浅色流动，亮度范围 30%–100%；基色取播放／暂停键。" :
             palette.SelectedIndex >= 2 ? "多种高饱和颜色同时游动、交融，伴随明显的深浅变化。" :
             palette.SelectedIndex == 0 ? "读取歌词页共享高亮色属性；播放键隐藏时仍可更新。" : "固定的灰蓝配色；亚克力透明度在各应用页设置。";

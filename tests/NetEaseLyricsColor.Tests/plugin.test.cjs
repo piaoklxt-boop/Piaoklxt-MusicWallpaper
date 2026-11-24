@@ -37,7 +37,7 @@ function fixture() {
             createElement,
             getElementById: id => id === "page_pc_songplay" ? page : null,
             querySelectorAll(selector) {
-                assert.equal(selector, '#page_pc_mini_bar #btn_pc_minibar_play[data-testid="tid_playbar_play_btn"]');
+                assert.equal(selector, '#page_pc_mini_bar button#btn_pc_minibar_play[data-testid="tid_playbar_play_btn"]');
                 return candidates;
             }
         },
@@ -59,6 +59,30 @@ test("only the selected button's opaque fill is published", () => {
     f.tick();
     assert.match(f.value, /:ffffff$/);
     f.button.style.backgroundColor = "rgba(255, 255, 255, 0)";
+    f.tick();
+    assert.equal(f.value, undefined);
+});
+
+test("a hidden toolbar still publishes a unique connected play button and withdraws an ambiguous or transparent fill", () => {
+    const f = fixture();
+    f.button.style.backgroundColor = "rgb(244, 18, 37)";
+    f.tick();
+    assert.match(f.value, /:f41225$/);
+    f.button.getBoundingClientRect = () => ({ width: 0, height: 0, left: 0, right: 0, top: 0, bottom: 0 });
+    f.button.style.backgroundColor = "rgb(20, 80, 192)";
+    f.tick();
+    assert.match(f.value, /:1450c0$/);
+    const duplicate = f.element();
+    duplicate.getBoundingClientRect = f.button.getBoundingClientRect;
+    f.replace([f.button, duplicate]);
+    f.tick();
+    assert.equal(f.value, undefined);
+    f.replace([f.button]);
+    f.button.style.backgroundColor = "rgba(20, 80, 192, 0)";
+    f.tick();
+    assert.equal(f.value, undefined);
+    f.button.style.backgroundColor = "rgb(20, 80, 192)";
+    f.button.isConnected = false;
     f.tick();
     assert.equal(f.value, undefined);
 });

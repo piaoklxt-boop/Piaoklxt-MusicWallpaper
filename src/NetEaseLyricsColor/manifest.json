@@ -2,7 +2,7 @@
   "manifest_version": 1,
   "name": "MusicWallpaper 歌词播放键取色",
   "slug": "musicwallpaper-lyrics-fill",
-  "version": "1.0.0",
+  "version": "1.1.0",
   "author": "Piaoklxt",
   "description": "将当前歌词页播放键的填充色提供给本机 MusicWallpaper。",
   "type": "extension",
