@@ -8,7 +8,7 @@ using System.Runtime.InteropServices;
 
 namespace QQMusicWallpaper;
 
-internal enum NetEaseControl { None, OpenLyrics, Lyrics, Previous, Play, Next, Progress, Order, Volume, Playlist, QueuePanel, QueueScroll, Quality, More, QualityPanel, Comments, CommentsArea, LyricTime }
+internal enum NetEaseControl { None, OpenLyrics, Lyrics, Previous, Play, Next, Progress, Order, Volume, Playlist, QueuePanel, QueueScroll, Quality, More, QualityPanel, Comments, CommentsArea, LyricTime, Style, StylePanel, StyleScroll }
 
 internal sealed class NetEaseChoice
 {
@@ -33,9 +33,16 @@ internal sealed class NetEasePage
     internal int LyricTimeSeconds;
     internal readonly List<NetEaseChoice> QueueRows = new List<NetEaseChoice>();
     internal readonly List<NetEaseChoice> QualityOptions = new List<NetEaseChoice>();
+    internal readonly List<NetEaseChoice> StyleOptions = new List<NetEaseChoice>();
+    internal bool StyleHasBackdrop;
+    internal bool HasPopup => Controls.ContainsKey(NetEaseControl.QueuePanel) || Controls.ContainsKey(NetEaseControl.QualityPanel) ||
+        Controls.ContainsKey(NetEaseControl.StylePanel);
+
     internal NetEaseChoice ChoiceAt(NetEaseControl panel, Point point, Rectangle work)
     {
-        var choices = panel == NetEaseControl.QueuePanel ? QueueRows : QualityOptions;
+        var choices = panel == NetEaseControl.QueuePanel ? QueueRows :
+            panel == NetEaseControl.QualityPanel ? QualityOptions : panel == NetEaseControl.StylePanel ? StyleOptions : null;
+        if (choices == null) return null;
         NetEaseChoice selected = null;
         foreach (var candidate in choices)
         {
@@ -59,8 +66,7 @@ internal sealed class NetEasePage
         return previous != null && previous.IsLyrics && IsLyrics && !Minimized && !previous.Minimized &&
             Window == previous.Window && Widget == previous.Widget && ProcessId == previous.ProcessId &&
             SourceBounds == previous.SourceBounds && LyricTimeId != 0 && LyricTimeId == previous.LyricTimeId &&
-            LyricTimeSeconds == previous.LyricTimeSeconds && !Controls.ContainsKey(NetEaseControl.QueuePanel) &&
-            !Controls.ContainsKey(NetEaseControl.QualityPanel) && Controls.TryGetValue(NetEaseControl.LyricTime, out var live) &&
+            LyricTimeSeconds == previous.LyricTimeSeconds && !HasPopup && Controls.TryGetValue(NetEaseControl.LyricTime, out var live) &&
             previous.Controls.TryGetValue(NetEaseControl.LyricTime, out var old) && old == live && Project(live, work).Contains(point);
     }
 
@@ -128,8 +134,7 @@ internal static class NetEaseAccessibility
             !page.Controls.ContainsKey(control) || !scan.Actions.TryGetValue(control, out IAccessible target)) return false;
         if (control == NetEaseControl.OpenLyrics ? page.HasSongPage : !page.IsLyrics) return false;
         if (requiredPanel != NetEaseControl.None && !page.Controls.ContainsKey(requiredPanel)) return false;
-        if (requiredPanel == NetEaseControl.None && (page.Controls.ContainsKey(NetEaseControl.QueuePanel) ||
-            page.Controls.ContainsKey(NetEaseControl.QualityPanel))) return false;
+        if (requiredPanel == NetEaseControl.None && page.HasPopup) return false;
         target.accDoDefaultAction(0);
         return true;
     }
@@ -159,7 +164,7 @@ internal static class NetEaseAccessibility
             var scan = new Scan();
             var page = scan.Run(window);
             if (page == null || !page.IsLyrics || page.Minimized || !IsStandardOrder(page.OrderMode) ||
-                page.Controls.ContainsKey(NetEaseControl.QueuePanel) || page.Controls.ContainsKey(NetEaseControl.QualityPanel) ||
+                page.HasPopup ||
                 !scan.Actions.TryGetValue(NetEaseControl.Order, out var button) || !current()) return false;
             if (page.OrderMode == requested) return true;
             if (page.OrderMode != last)
@@ -180,6 +185,7 @@ internal static class NetEaseAccessibility
         var page = scan.Run(window);
         if (page == null || !page.IsLyrics || !current() || !PlayerWindows.IsNetEase(window, page.ProcessId)) return false;
         var choice = page.ChoiceAt(panel, point, work);
+        if (page.Controls.ContainsKey(NetEaseControl.StylePanel) && panel != NetEaseControl.StylePanel) return false;
         if (expectedId == 0 || choice == null || choice.Id != expectedId || !page.Project(panel, work).Contains(point) ||
             !scan.ChoiceActions.TryGetValue(expectedId, out var action) || !current()) return false;
         if (playRow)
@@ -278,6 +284,22 @@ internal static class NetEaseAccessibility
                 }
                 if (id == "page_pc_main_tab" || id == "page_pc_main_nav" ||
                     test == "tid_vinylcover_container" || test == "tid_scroll_container") return;
+                if (test == "tid_displaymode_entry_btn" && node.get_accDefaultAction(0) == "open" &&
+                    HasStyleContainer(node))
+                {
+                    Add(NetEaseControl.Style, node);
+                    return;
+                }
+                if (id == "page_pc_songplay_style_card_choose")
+                {
+                    Add(NetEaseControl.StylePanel, node);
+                    if (page.Controls.TryGetValue(NetEaseControl.StylePanel, out var panel))
+                    {
+                        page.StyleHasBackdrop = HasDialogBackdrop(node, panel);
+                        ReadStyle(node, panel, 0, false);
+                    }
+                    return;
+                }
                 if (id == "page_pc_playlist")
                 {
                     Add(NetEaseControl.QueuePanel, node);
@@ -396,6 +418,62 @@ internal static class NetEaseAccessibility
             }
         }
 
+        private static bool HasStyleContainer(IAccessible button)
+        {
+            var ancestor = button.accParent as IAccessible;
+            for (int i = 0; i < 7 && ancestor != null; i++, ancestor = ancestor.accParent as IAccessible)
+            {
+                var value = new string[1];
+                if (Dom(ancestor)?.NamedAttributes(1, new[] { "id" }, new short[1], value) == 0 &&
+                    value[0] == "vinyl-page-container") return true;
+            }
+            return false;
+        }
+
+        private void ReadStyle(IAccessible node, Rectangle clip, int depth, bool catalog)
+        {
+            if (node == null || expired || depth > 6) return;
+            if (++visited > 2600 || watch.ElapsedMilliseconds > 1800) { expired = true; return; }
+            var dom = Dom(node);
+            if (dom == null || dom.NodeInfo(out string tag, out _, out _, out _, out _, out _) != 0) return;
+            var fields = new string[2];
+            dom.NamedAttributes(2, new[] { "id", "data-testid" }, new short[2], fields);
+            node.accLocation(out int x, out int y, out int w, out int h, 0);
+            var visible = Rectangle.Intersect(clip, new Rectangle(x, y, w, h));
+            if (visible.Width <= 0 || visible.Height <= 0) return;
+            if (fields[0] == "effect-wrapper")
+            {
+                clip = visible;
+                Add(NetEaseControl.StyleScroll, node);
+            }
+            if (fields[1] == "tid_scroll_container" && page.Controls.ContainsKey(NetEaseControl.StyleScroll)) catalog = true;
+            // Only the panel's category tiles and catalog preview cards own selection.
+            // Nested images can also claim a click, so register the one outer action.
+            if (tag == "div" && (depth == 1 || catalog) && node.get_accDefaultAction(0) == "click")
+            {
+                if (HasPreviewImage(node, 0)) AddChoice(node, visible, page.StyleOptions);
+                return;
+            }
+            for (int i = 1; i <= node.accChildCount && !expired; i++)
+            {
+                try { ReadStyle(node.get_accChild(i) as IAccessible, clip, depth + 1, catalog); }
+                catch (COMException) { }
+                catch (ArgumentException) { }
+            }
+        }
+
+        private static bool HasPreviewImage(IAccessible node, int depth)
+        {
+            for (int i = 1; i <= Math.Min(8, node.accChildCount); i++)
+            {
+                if (!(node.get_accChild(i) is IAccessible child)) continue;
+                var dom = Dom(child);
+                if (dom == null || dom.NodeInfo(out string tag, out _, out _, out _, out _, out _) != 0) continue;
+                if (tag == "img" || (depth == 0 && HasPreviewImage(child, 1))) return true;
+            }
+            return false;
+        }
+
         private bool HasDialogBackdrop(IAccessible node, Rectangle panel)
         {
             bool dialog = false;
@@ -491,7 +569,7 @@ internal static class NetEaseAccessibility
             if (dom == null) return;
             var attrs = new string[3];
             dom.NamedAttributes(3, new[] { "aria-label", "data-testid", "role" }, new short[3], attrs);
-            if (attrs[1] == "tid_playlistcontent_scroll" || attrs[1] == "tid_vinyl_commentarea") return;
+            if (attrs[1] == "tid_playlistcontent_scroll" || attrs[1] == "tid_vinyl_commentarea" || attrs[1] == "tid_scroll_container") return;
             if (attrs[2] == "img")
             {
                 surround |= attrs[0] == "surround_audio";

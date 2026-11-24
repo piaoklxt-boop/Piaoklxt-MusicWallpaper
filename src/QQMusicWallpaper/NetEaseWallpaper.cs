@@ -160,6 +160,20 @@ internal sealed partial class WallpaperContext
             ThreadPool.QueueUserWorkItem(_ => coordinator.DismissNetEaseMenus(page.Window));
             return page.Project(NetEaseControl.More, work).Contains(point);
         }
+        var style = page.Project(NetEaseControl.StylePanel, work);
+        if (!style.IsEmpty)
+        {
+            if (message == WmMouseWheel && page.Project(NetEaseControl.StyleScroll, work).Contains(point))
+            {
+                if (!NetEaseInput.Post(page, point, work, WmMouseWheel, new IntPtr((long)(ushort)wheel << 16))) return false;
+                netEase.StructureHint(page.Window);
+                return true;
+            }
+            if (message != WmLButtonDown) return false;
+            if (style.Contains(point)) return QueueNetEaseChoice(page, NetEaseControl.StylePanel, point, work);
+            if (page.StyleHasBackdrop) QueueNetEaseDismiss(page, NetEaseControl.StylePanel, point, work);
+            return page.Project(NetEaseControl.Style, work).Contains(point);
+        }
         var quality = page.Project(NetEaseControl.QualityPanel, work);
         if (!quality.IsEmpty)
         {
@@ -179,7 +193,7 @@ internal sealed partial class WallpaperContext
                 return QueueNetEaseChoice(page, NetEaseControl.QueuePanel, point, work);
             if (message == WmLButtonDown && page.QueueHasBackdrop)
             {
-                QueueNetEaseDismiss(page, point, work);
+                QueueNetEaseDismiss(page, NetEaseControl.QueuePanel, point, work);
                 return page.Project(NetEaseControl.Playlist, work).Contains(point);
             }
             return false;
@@ -243,7 +257,7 @@ internal sealed partial class WallpaperContext
             if (control == NetEaseControl.Comments) { OpenNativeNetEaseComments(page); return true; }
             if (control == NetEaseControl.Volume) { QueueNetEaseVolume(page, work, 0); return true; }
             if (control == NetEaseControl.Play || control == NetEaseControl.Previous || control == NetEaseControl.Next || control == NetEaseControl.Order || control == NetEaseControl.Playlist ||
-                control == NetEaseControl.More || control == NetEaseControl.Quality)
+                control == NetEaseControl.More || control == NetEaseControl.Quality || control == NetEaseControl.Style)
             {
                 QueueNetEaseButton(page, control, work);
                 return true;
@@ -332,7 +346,7 @@ internal sealed partial class WallpaperContext
         });
     }
 
-    private void QueueNetEaseDismiss(NetEasePage page, Point point, Rectangle work)
+    private void QueueNetEaseDismiss(NetEasePage page, NetEaseControl panel, Point point, Rectangle work)
     {
         int generation = playerGeneration;
         long sequence = Interlocked.Read(ref desktopClickSequence);
@@ -342,11 +356,12 @@ internal sealed partial class WallpaperContext
             {
                 var live = NetEaseAccessibility.Read(page.Window);
                 if (generation != playerGeneration || sequence != Interlocked.Read(ref desktopClickSequence) || !NetEaseCurrent(live) ||
-                    !live.QueueHasBackdrop || live.Project(NetEaseControl.QueuePanel, work).Contains(point)) return;
+                    live.SourceBounds != page.SourceBounds || !(panel == NetEaseControl.StylePanel ? live.StyleHasBackdrop : live.QueueHasBackdrop) ||
+                    !live.Controls.ContainsKey(panel) || live.Project(panel, work).Contains(point)) return;
                 if (NetEaseInput.Post(live, point, work, WmLButtonDown, new IntPtr(1)))
                     NetEaseInput.Post(live, point, work, WmLButtonUp, IntPtr.Zero);
             }
-            catch (Exception error) { RuntimeLog.Write("NetEase playlist dismissal: " + error.GetType().Name); }
+            catch (Exception error) { RuntimeLog.Write("NetEase panel dismissal: " + error.GetType().Name); }
         });
     }
 
@@ -413,7 +428,12 @@ internal sealed partial class WallpaperContext
                     if (MediaSessionCommands.Execute(WallpaperPlayer.NetEase, page.ProcessId, command, 0) != DirectActionResult.Unsupported) return;
                 }
                 Func<bool> current = () => generation == playerGeneration && NetEaseCurrent(page);
-                if (control != NetEaseControl.More) { NetEaseAccessibility.Invoke(page.Window, control, current); return; }
+                if (control != NetEaseControl.More)
+                {
+                    if (NetEaseAccessibility.Invoke(page.Window, control, () => click == Interlocked.Read(ref desktopClickSequence) && current()))
+                        netEase.StructureHint(page.Window);
+                    return;
+                }
                 var coordinator = Accessories;
                 var request = coordinator.BeginQQPopupPresentation(click, current, page.Project(control, work));
                 if (request == null) return;

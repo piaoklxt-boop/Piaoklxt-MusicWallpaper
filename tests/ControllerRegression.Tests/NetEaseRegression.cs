@@ -153,6 +153,20 @@ internal static class NetEaseRegression
             Require(page.ChoiceAt(NetEaseControl.QueuePanel, inside, work) == null);
             Require(!AccessoryWindowCoordinator.IsNetEaseMenu(IntPtr.Zero, IntPtr.Zero));
         });
+        run("NetEase style panel owns its options independently of playback and queue", () =>
+        {
+            var work = new Rectangle(0, 0, 900, 600);
+            var page = new NetEasePage { SourceBounds = work };
+            var tile = new Rectangle(550, 220, 90, 60);
+            page.Controls[NetEaseControl.StylePanel] = new Rectangle(500, 0, 400, 600);
+            page.StyleOptions.Add(new NetEaseChoice(73, tile));
+            page.QueueRows.Add(new NetEaseChoice(12, tile));
+            Require(page.HasPopup && page.ChoiceAt(NetEaseControl.StylePanel, Center(tile), work)?.Id == 73);
+            Require(page.ChoiceAt(NetEaseControl.StylePanel, new Point(550, 281), work) == null);
+            Require(page.ChoiceAt(NetEaseControl.Style, Center(tile), work) == null);
+            page.StyleOptions.Add(new NetEaseChoice(74, tile));
+            Require(page.ChoiceAt(NetEaseControl.StylePanel, Center(tile), work) == null);
+        });
         run("NetEase ignores a scan that completes after switching source", () =>
         {
             using var started = new ManualResetEvent(false);
@@ -220,7 +234,8 @@ internal static class NetEaseRegression
             }
             finally { coordinator.CancelPendingQQPopupPresentation(); coordinator.DismissNetEaseMenus(page.Window); }
         }
-        var panel = launcher == NetEaseControl.Quality ? NetEaseControl.QualityPanel : NetEaseControl.QueuePanel;
+        var panel = launcher == NetEaseControl.Quality ? NetEaseControl.QualityPanel :
+            launcher == NetEaseControl.Style ? NetEaseControl.StylePanel : NetEaseControl.QueuePanel;
         NetEasePage open = null;
         for (int i = 0; i < 18; i++)
         {
@@ -230,16 +245,28 @@ internal static class NetEaseRegression
         }
         if (open == null || !open.Controls.ContainsKey(panel)) return 8;
         var controls = ControllerFor(open);
-        var options = panel == NetEaseControl.QualityPanel ? open.QualityOptions : open.QueueRows;
+        var options = panel == NetEaseControl.QualityPanel ? open.QualityOptions :
+            panel == NetEaseControl.StylePanel ? open.StyleOptions : open.QueueRows;
         try
         {
-            if (options.Count == 0 || panel == NetEaseControl.QueuePanel && !open.QueueHasBackdrop) return 9;
+            if (options.Count == 0 || panel == NetEaseControl.QueuePanel && !open.QueueHasBackdrop ||
+                panel == NetEaseControl.StylePanel && (!open.StyleHasBackdrop || !open.Controls.ContainsKey(NetEaseControl.StyleScroll))) return 9;
+            if (panel == NetEaseControl.StylePanel && NetEaseInput.Seek(open, .5, () => true)) return 14;
             var pos = Center(open.Project(options[0].Bounds, work));
             if (NetEaseAccessibility.SelectChoice(page.Window, panel, 0, pos, work, () => true)) return 10;
-            var viewport = panel == NetEaseControl.QueuePanel ? open.Project(NetEaseControl.QueueScroll, work) : open.Project(panel, work);
+            var viewport = open.Project(panel == NetEaseControl.QueuePanel ? NetEaseControl.QueueScroll :
+                panel == NetEaseControl.StylePanel ? NetEaseControl.StyleScroll : panel, work);
             if (!(bool)Program.Invoke(controls, "RouteNetEase", 0x020au, Center(viewport), work, (short)-120)) return 11;
-            Thread.Sleep(220);
+            Thread.Sleep(240);
+            bool scrolled = panel != NetEaseControl.StylePanel;
+            if (!scrolled)
+            {
+                var moved = NetEaseAccessibility.Read(page.Window);
+                scrolled = moved != null && moved.StyleOptions.Exists(item => options.Exists(
+                    prior => prior.Id == item.Id && prior.Bounds.Top != item.Bounds.Top));
+            }
             Program.Invoke(controls, "RouteNetEase", 0x020au, Center(viewport), work, (short)120);
+            if (!scrolled) return 13;
             Console.WriteLine("Desktop opened {0}; verified {1} visible options, rejected stale identity, routed native wheel.", panel, options.Count);
         }
         finally
@@ -434,6 +461,7 @@ internal static class NetEaseRegression
             Console.WriteLine("Wheel posted=" + sent); return sent ? 0 : 5;
         }
         if (args.Length > 1 && args[1] == "queue-check") return MenuCheck(page, NetEaseControl.Playlist);
+        if (args.Length > 1 && args[1] == "style-check") return MenuCheck(page, NetEaseControl.Style);
         if (args.Length > 1 && args[1] == "quality-check") return MenuCheck(page, NetEaseControl.Quality);
         if (args.Length > 1 && args[1] == "more-check") return MenuCheck(page, NetEaseControl.More);
         if (args.Length > 1 && args[1] == "drag-check") return DragCheck(page);

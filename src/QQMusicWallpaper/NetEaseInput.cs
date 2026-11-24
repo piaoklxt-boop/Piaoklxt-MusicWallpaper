@@ -36,7 +36,7 @@ internal static class NetEaseInput
 
     internal static bool Seek(NetEasePage live, double fraction, Func<bool> current)
     {
-        if (live == null || !live.IsLyrics || live.Minimized || fraction < 0 || fraction > 1 || double.IsNaN(fraction) ||
+        if (live == null || !live.IsLyrics || live.Minimized || live.HasPopup || fraction < 0 || fraction > 1 || double.IsNaN(fraction) ||
             !live.Controls.TryGetValue(NetEaseControl.Progress, out Rectangle rect) || !current()) return false;
         var point = new Point(rect.Left + (int)Math.Round(fraction * (rect.Width - 1)), rect.Top + rect.Height / 2);
         if (!Post(live, point, live.SourceBounds, 0x0201, new IntPtr(1))) return false;
