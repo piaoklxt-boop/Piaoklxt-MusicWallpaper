@@ -155,9 +155,9 @@ internal sealed partial class WallpaperContext
 
     private bool NetEaseCurrent(NetEasePage page)
     {
-        return page != null && !page.Minimized && page.IsLyrics && enabled && embedded && !suspended && !exiting &&
+        return page != null && !page.Minimized && !page.Hidden && page.IsLyrics && enabled && embedded && !suspended && !exiting &&
             selectedPlayer == WallpaperPlayer.NetEase && page.Window == qqWindow && page.ProcessId == qqWindowProcessId &&
-            IsCurrentSourceWindow() && Native.GetWindowRect(qqWindow, out var r) &&
+            IsCurrentSourceWindow() && Native.IsWindowVisible(qqWindow) && Native.GetWindowRect(qqWindow, out var r) &&
             page.SourceBounds == Rectangle.FromLTRB(r.Left, r.Top, r.Right, r.Bottom);
     }
 

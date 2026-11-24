@@ -30,7 +30,8 @@ internal sealed class NetEasePage
         return other != null && !AmbiguousTrack && !other.AmbiguousTrack && Equals(Track, other.Track);
     }
     internal Rectangle SourceBounds, SongViewport;
-    internal bool HasSongPage, Minimized;
+    internal bool HasSongPage, Minimized, Hidden;
+    internal bool CanAttach(IntPtr source, bool visible) => Window == source && IsLyrics && Hidden == !visible;
     internal readonly Dictionary<NetEaseControl, Rectangle> Controls = new Dictionary<NetEaseControl, Rectangle>();
     internal Color ButtonFill;
     internal Uri AlbumCover;
@@ -225,7 +226,7 @@ internal static class NetEaseAccessibility
     {
         var scan = new Scan();
         NetEasePage page = scan.Run(window);
-        if (page == null || !current() || !PlayerWindows.IsNetEase(window, page.ProcessId) ||
+        if (page == null || page.Hidden || !current() || !Native.IsWindowVisible(window) || !PlayerWindows.IsNetEase(window, page.ProcessId) ||
             !page.Controls.ContainsKey(control) || !scan.Actions.TryGetValue(control, out IAccessible target)) return false;
         if (control == NetEaseControl.OpenLyrics ? page.HasSongPage : !page.IsLyrics) return false;
         if (requiredPanel != NetEaseControl.None && !page.Controls.ContainsKey(requiredPanel)) return false;
@@ -370,13 +371,14 @@ internal static class NetEaseAccessibility
             if (!PlayerWindows.IsNetEase(window, 0) || !Native.GetWindowRect(window, out var before)) return null;
             page.Window = window;
             page.Minimized = Native.IsIconic(window);
+            page.Hidden = !Native.IsWindowVisible(window);
             Native.GetWindowThreadProcessId(window, out page.ProcessId);
             page.SourceBounds = Rectangle.FromLTRB(before.Left, before.Top, before.Right, before.Bottom);
             page.Widget = PlayerWindows.BrowserWidget(window);
             Guid iid = typeof(IAccessible).GUID;
             if (page.Widget == IntPtr.Zero || AccessibleObjectFromWindow(page.Widget, unchecked((uint)-4), ref iid, out object obj) != 0) return page;
             Visit(obj as IAccessible, 0, false, false, false);
-            if (expired || !PlayerWindows.IsNetEase(window, page.ProcessId) || !Native.GetWindowRect(window, out var after) ||
+            if (expired || page.Hidden == Native.IsWindowVisible(window) || !PlayerWindows.IsNetEase(window, page.ProcessId) || !Native.GetWindowRect(window, out var after) ||
                 before.Left != after.Left || before.Top != after.Top || before.Right != after.Right || before.Bottom != after.Bottom) return null;
             page.ResolveButtonFill(pluginFill, pluginFields);
             return page;

@@ -86,6 +86,39 @@ internal static class NetEaseRegression
             Require(NetEaseAccessibility.ParseFill("#ff1533").ToArgb() == Color.FromArgb(255, 21, 51).ToArgb());
             Require(NetEaseAccessibility.ParseFill("rgba(120,5,6,0)").IsEmpty && NetEaseAccessibility.ParseFill("").IsEmpty);
         });
+        run("Hidden NetEase capture requires matching visibility, source and lyrics; ordinary hidden pages stay closed", () =>
+        {
+            var h = new IntPtr(913);
+            var page = new NetEasePage { Window = h, HasSongPage = true };
+            page.Controls.Add(NetEaseControl.Lyrics, new Rectangle(1, 1, 32, 32));
+            Require(page.CanAttach(h, true) && !page.CanAttach(h, false));
+            page.Hidden = true;
+            Require(page.CanAttach(h, false) && !page.CanAttach(h, true) && !page.CanAttach(new IntPtr(914), false));
+            page.HasSongPage = false;
+            page.Controls.Clear();
+            page.Controls.Add(NetEaseControl.Play, new Rectangle(1, 1, 20, 20));
+            page.Controls.Add(NetEaseControl.OpenLyrics, new Rectangle(25, 1, 20, 20));
+            Require(!page.CanAttach(h, false));
+            int attempts = 0;
+            var monitor = new NetEaseMonitor(_ => page, (source, control, current) =>
+            {
+                Interlocked.Increment(ref attempts);
+                return true;
+            });
+            try
+            {
+                monitor.Request(h, true);
+                Require(SpinWait.SpinUntil(() => monitor.Latest(h) != null, 2000));
+                // A subsequent confirmed visible scan can still expand the same song.
+                var visible = new NetEasePage { Window = h };
+                foreach (var entry in page.Controls) visible.Controls.Add(entry.Key, entry.Value);
+                Require(attempts == 0);
+                page = visible;
+                monitor.StructureHint(h);
+                Require(SpinWait.SpinUntil(() => Thread.VolatileRead(ref attempts) == 1, 2000));
+            }
+            finally { monitor.Reset(); }
+        });
         run("NetEase accepts a unique lyrics fill while the toolbar is hidden and rejects ordinary pages", () =>
         {
             var page = new NetEasePage { HasSongPage = true };

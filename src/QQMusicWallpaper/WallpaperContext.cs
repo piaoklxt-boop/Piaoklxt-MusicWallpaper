@@ -719,11 +719,13 @@ internal sealed partial class WallpaperContext : ApplicationContext
 			Log("Mouse hook event failed; input released: " + hookFailure);
 		}
 		ShowInteractionFailureIfNeeded();
+        IntPtr netEaseSource = IntPtr.Zero;
         if (selectedPlayer == WallpaperPlayer.NetEase)
         {
-            var source = embedded && IsCurrentSourceWindow() ? qqWindow : PlayerWindows.NetEaseMain();
-            netEaseEvents?.Bind(source);
-            netEase.Request(source, enabled && !suspended);
+            bool active = enabled && !suspended && !exiting;
+            netEaseSource = embedded && IsCurrentSourceWindow() ? qqWindow : PlayerWindows.FindNetEaseMain(active);
+            netEaseEvents?.Bind(netEaseSource);
+            netEase.Request(netEaseSource, active && Native.IsWindowVisible(netEaseSource));
         }
 		if (!enabled || suspended)
 		{
@@ -760,6 +762,8 @@ internal sealed partial class WallpaperContext : ApplicationContext
                 bool readingNativePage = sourcePresented && IsQQMusicWindow(Native.GetForegroundWindow());
                 // The cover-only layout keeps its style picker open after the lyrics disappear.
                 // Return that picker to the user with the original window.
+                Log("NetEase capture released: " + (page == null ? "lyrics snapshot unavailable" :
+                    page.Hidden ? "hidden window without verified lyrics" : "non-lyrics page") + ".");
                 DisableWallpaper(showQQ: readingNativePage || page?.NeedsNativeStyleWindow == true);
                 return;
             }
@@ -818,7 +822,7 @@ internal sealed partial class WallpaperContext : ApplicationContext
 		{
 			return;
 		}
-		IntPtr intPtr = FindQQMusicMainWindow();
+		IntPtr intPtr = selectedPlayer == WallpaperPlayer.NetEase ? netEaseSource : FindQQMusicMainWindow();
 		if (intPtr == IntPtr.Zero)
 		{
 			if (DateTime.UtcNow >= nextLaunchAttempt)
@@ -829,10 +833,29 @@ internal sealed partial class WallpaperContext : ApplicationContext
 		}
 		else
 		{
+            bool revealedForCapture = false;
+            uint revealedPid = 0;
             if (selectedPlayer == WallpaperPlayer.NetEase)
             {
                 var page = netEase.Latest(intPtr);
-                if (WaitingForNativePage(intPtr, page) || page?.IsLyrics != true) return;
+                bool visible = Native.IsWindowVisible(intPtr);
+                if (WaitingForNativePage(intPtr, page) || page == null || !page.CanAttach(intPtr, visible) ||
+                    !PlayerWindows.IsNetEase(intPtr, page.ProcessId)) return;
+                if (!visible)
+                {
+                    // WGC needs a visible window. Show it behind other apps only after a hidden-page scan.
+                    const uint keepSizeAndPosition = 0x0001 | 0x0002;
+                    if (!Native.SetWindowPos(intPtr, new IntPtr(1), 0, 0, 0, 0,
+                        keepSizeAndPosition | SwpNoActivate | SwpNoOwnerZOrder | SwpShowWindow) ||
+                        !Native.IsWindowVisible(intPtr))
+                    {
+                        nextEmbedAttempt = DateTime.UtcNow.AddSeconds(3);
+                        return;
+                    }
+                    revealedForCapture = true;
+                    revealedPid = page.ProcessId;
+                    Log("NetEase capture recovery: revealed verified hidden lyrics without activation.");
+                }
             }
 			qqWindow = intPtr;
 			CaptureSourceState();
@@ -850,6 +873,8 @@ internal sealed partial class WallpaperContext : ApplicationContext
             }
 			if (!EmbedQQMusic())
 			{
+                if (revealedForCapture && PlayerWindows.IsNetEase(intPtr, revealedPid) && Native.GetForegroundWindow() != intPtr)
+                    Native.ShowWindow(intPtr, 0);
 				nextEmbedAttempt = DateTime.UtcNow.AddSeconds(3.0);
 			}
 			else if (themeContext != null)

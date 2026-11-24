@@ -199,7 +199,7 @@ internal sealed class NetEaseMonitor
                     page = result;
                     sourcePid = result.ProcessId;
                     if (result.HasSongPage) opened = true;
-                    expand = !opened && allowOpen && result.Controls.ContainsKey(NetEaseControl.OpenLyrics) &&
+                    expand = !opened && allowOpen && !result.Hidden && result.Controls.ContainsKey(NetEaseControl.OpenLyrics) &&
                         result.Controls.ContainsKey(NetEaseControl.Play);
                     if (expand) opened = true;
                 }
