@@ -12,6 +12,11 @@ internal sealed partial class WallpaperContext
 
     private readonly NetEasePageEvents netEaseEvents;
     private long lastSeekHover;
+    private IntPtr lastQueueWindow;
+    private uint lastQueueId;
+    private long lastQueueSequence;
+    private int lastQueueTick;
+    private Point lastQueuePoint;
     private int playerGeneration;
     private IntPtr pendingNativeComments;
     private DateTime nativeCommentsDeadline;
@@ -144,6 +149,7 @@ internal sealed partial class WallpaperContext
     private bool RouteNetEase(uint message, Point point, Rectangle work, short wheel)
     {
         var page = netEase.Latest(qqWindow);
+        if (message == WmMouseWheel) lastQueueWindow = IntPtr.Zero;
         if (!NetEaseCurrent(page)) return false;
         if (message == WmLButtonDown && accessories != null && accessories.Surfaces.Length != 0)
         {
@@ -250,16 +256,32 @@ internal sealed partial class WallpaperContext
         return false;
     }
 
+    private bool IsQueueDoubleClick(IntPtr source, uint id, long click, Point point)
+    {
+        int now = Environment.TickCount;
+        var slop = SystemInformation.DoubleClickSize;
+        bool twice = lastQueueWindow == source && lastQueueId == id && lastQueueSequence + 1 == click &&
+            unchecked((uint)(now - lastQueueTick)) <= SystemInformation.DoubleClickTime &&
+            Math.Abs(lastQueuePoint.X - point.X) <= slop.Width / 2 && Math.Abs(lastQueuePoint.Y - point.Y) <= slop.Height / 2;
+        lastQueueWindow = twice ? IntPtr.Zero : source;
+        lastQueueId = id;
+        lastQueueSequence = click;
+        lastQueuePoint = point;
+        lastQueueTick = now;
+        return twice;
+    }
+
     private bool QueueNetEaseChoice(NetEasePage page, NetEaseControl panel, Point point, Rectangle work)
     {
         var choice = page.ChoiceAt(panel, point, work);
         if (choice == null) return false;
         long click = Interlocked.Read(ref desktopClickSequence);
         int generation = playerGeneration;
+        bool playRow = panel == NetEaseControl.QueuePanel && IsQueueDoubleClick(page.Window, choice.Id, click, point);
         ThreadPool.QueueUserWorkItem(_ =>
         {
             try { NetEaseAccessibility.SelectChoice(page.Window, panel, choice.Id, point, work, () =>
-                generation == playerGeneration && click == Interlocked.Read(ref desktopClickSequence) && NetEaseCurrent(page)); }
+                generation == playerGeneration && click == Interlocked.Read(ref desktopClickSequence) && NetEaseCurrent(page), playRow); }
             catch (Exception error) { RuntimeLog.Write("NetEase selected option: " + error.GetType().Name); }
         });
         return true;

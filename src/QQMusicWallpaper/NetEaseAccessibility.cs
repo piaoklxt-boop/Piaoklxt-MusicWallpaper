@@ -122,7 +122,7 @@ internal static class NetEaseAccessibility
         return true;
     }
 
-    internal static bool SelectChoice(IntPtr window, NetEaseControl panel, uint expectedId, Point point, Rectangle work, Func<bool> current)
+    internal static bool SelectChoice(IntPtr window, NetEaseControl panel, uint expectedId, Point point, Rectangle work, Func<bool> current, bool playRow = false)
     {
         var scan = new Scan();
         var page = scan.Run(window);
@@ -130,6 +130,12 @@ internal static class NetEaseAccessibility
         var choice = page.ChoiceAt(panel, point, work);
         if (expectedId == 0 || choice == null || choice.Id != expectedId || !page.Project(panel, work).Contains(point) ||
             !scan.ChoiceActions.TryGetValue(expectedId, out var action) || !current()) return false;
+        if (playRow)
+        {
+            if (panel != NetEaseControl.QueuePanel) return false;
+            return NetEaseInput.DoubleClickRow(page, point, work, () =>
+                current() && Scan.HitsRowBody(action, expectedId, page, point, work));
+        }
         action.accDoDefaultAction(0);
         return true;
     }
@@ -325,6 +331,29 @@ internal static class NetEaseAccessibility
                 if (cover.Contains(panel) && cover.Contains(new Point(page.SourceBounds.Left + page.SourceBounds.Width / 2,
                     page.SourceBounds.Top + page.SourceBounds.Height / 2)) && cover.Width >= page.SourceBounds.Width - 2 &&
                     cover.Height >= page.SourceBounds.Height - 2) return true;
+            }
+            return false;
+        }
+
+        internal static bool HitsRowBody(IAccessible row, uint expectedId, NetEasePage page, Point point, Rectangle work)
+        {
+            if (work.Width <= 0 || work.Height <= 0) return false;
+            int x = page.SourceBounds.Left + (int)((long)(point.X - work.Left) * page.SourceBounds.Width / work.Width);
+            int y = page.SourceBounds.Top + (int)((long)(point.Y - work.Top) * page.SourceBounds.Height / work.Height);
+            object hit = row.accHitTest(x, y);
+            if (hit is int childId && childId != 0) return false;
+            var node = hit is int ? row : hit as IAccessible;
+            for (int depth = 0; node != null && depth < 12; depth++, node = node.accParent as IAccessible)
+            {
+                var dom = Dom(node);
+                if (dom == null || dom.NodeInfo(out _, out _, out _, out _, out uint id, out _) != 0) return false;
+                if (id == expectedId)
+                {
+                    node.accLocation(out int left, out int top, out int width, out int height, 0);
+                    return new Rectangle(left, top, width, height).Contains(x, y);
+                }
+                string action = node.get_accDefaultAction(0);
+                if (!string.IsNullOrEmpty(action) && action != "click ancestor") return false;
             }
             return false;
         }

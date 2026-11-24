@@ -75,6 +75,16 @@ internal static class NetEaseRegression
             Program.SetField(controller, "nativeCommentsDeadline", DateTime.UtcNow.AddSeconds(-1));
             Require(!(bool)Program.Invoke(controller, "WaitingForNativeComments", source, old));
         });
+        run("NetEase queue double-click requires consecutive clicks on the same source and row", () =>
+        {
+            var controller = (WallpaperContext)FormatterServices.GetUninitializedObject(typeof(WallpaperContext));
+            GC.SuppressFinalize(controller);
+            bool Click(int window, uint row, long sequence, int x) => (bool)Program.Invoke(controller,
+                "IsQueueDoubleClick", new IntPtr(window), row, sequence, new Point(x, 30));
+            Require(!Click(1, 7, 1, 30) && !Click(1, 8, 2, 30) && Click(1, 8, 3, 30));
+            Require(!Click(1, 8, 4, 30) && !Click(1, 8, 6, 30) && !Click(2, 8, 7, 30));
+            Require(!Click(2, 8, 8, 300) && Click(2, 8, 9, 300));
+        });
         run("NetEase accepts exactly one live row inside its clipped panel", () =>
         {
             var page = new NetEasePage { SourceBounds = new Rectangle(-900, 0, 900, 600) };
@@ -244,6 +254,21 @@ internal static class NetEaseRegression
             page.ButtonFill.IsEmpty ? "unavailable" : page.ButtonFill.ToArgb().ToString("X8"), watch.ElapsedMilliseconds);
         if (page.QueueRows.Count > 0) Console.WriteLine("Queue rows={0} verified backdrop={1}", page.QueueRows.Count, page.QueueHasBackdrop);
         Console.WriteLine("ButtonPlaying={0} Order={1} Position={2}", page.Playing, page.OrderMode, page.PositionFraction);
+        if (args.Length == 3 && args[1] == "queue-play")
+        {
+            if (!int.TryParse(args[2], out int index) || index < 0 || index >= page.QueueRows.Count) return 4;
+            var work = Screen.PrimaryScreen.WorkingArea;
+            var point = Center(page.Project(page.QueueRows[index].Bounds, work));
+            var ctl = ControllerFor(page);
+            for (long click = 1; click <= 2; click++)
+            {
+                Program.SetField(ctl, "desktopClickSequence", click);
+                if (!(bool)Program.Invoke(ctl, "RouteNetEase", 0x0201u, point, work, (short)0)) return 5;
+                Thread.Sleep(85);
+            }
+            Thread.Sleep(950);
+            return 0;
+        }
         if (args.Length == 3 && args[1] == "restore-position")
         {
             double value = double.Parse(args[2], System.Globalization.CultureInfo.InvariantCulture);

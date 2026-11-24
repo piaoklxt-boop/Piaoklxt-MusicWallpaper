@@ -19,6 +19,21 @@ internal static class NetEaseInput
         return Native.PostMessage(page.Widget, message, key, new IntPtr((point.X & 0xffff) | ((point.Y & 0xffff) << 16)));
     }
 
+    internal static bool DoubleClickRow(NetEasePage page, Point point, Rectangle work, Func<bool> current)
+    {
+        // Chromium counts complete, timed click pairs on the row body.
+        // Once a down is posted its up must still be delivered on cancellation.
+        if (!current() || !Post(page, point, work, 0x0200, IntPtr.Zero)) return false;
+        for (int i = 0; i < 2; i++)
+        {
+            System.Threading.Thread.Sleep(40);
+            if (!current() || !Post(page, point, work, 0x0201, new IntPtr(1))) return false;
+            System.Threading.Thread.Sleep(40);
+            if (!Post(page, point, work, 0x0202, IntPtr.Zero)) return false;
+        }
+        return true;
+    }
+
     internal static bool Seek(NetEasePage live, double fraction, Func<bool> current)
     {
         if (live == null || !live.IsLyrics || live.Minimized || fraction < 0 || fraction > 1 || double.IsNaN(fraction) ||
