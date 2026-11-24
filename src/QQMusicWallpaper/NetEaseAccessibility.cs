@@ -55,6 +55,9 @@ internal sealed class NetEasePage
     internal bool QueueHasBackdrop;
     internal bool IsLyrics { get { return HasSongPage && Controls.ContainsKey(NetEaseControl.Lyrics); } }
 
+    internal bool NeedsNativeStyleWindow => HasSongPage && !IsLyrics && !Minimized && StyleHasBackdrop &&
+        Controls.ContainsKey(NetEaseControl.StylePanel) && StyleOptions.Count != 0;
+
     internal static bool LyricsVisibleIn(Rectangle viewport, Rectangle lyrics)
     {
         var visible = Rectangle.Intersect(viewport, lyrics);

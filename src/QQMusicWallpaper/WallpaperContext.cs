@@ -747,7 +747,9 @@ internal sealed partial class WallpaperContext : ApplicationContext
             if (page == null || !page.IsLyrics)
             {
                 bool readingNativePage = sourcePresented && IsQQMusicWindow(Native.GetForegroundWindow());
-                DisableWallpaper(showQQ: readingNativePage);
+                // The cover-only layout keeps its style picker open after the lyrics disappear.
+                // Return that picker to the user with the original window.
+                DisableWallpaper(showQQ: readingNativePage || page?.NeedsNativeStyleWindow == true);
                 return;
             }
         }

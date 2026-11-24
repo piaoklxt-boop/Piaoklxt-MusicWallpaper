@@ -57,6 +57,23 @@ internal static class NetEaseRegression
             Require(NetEasePage.LyricsVisibleIn(viewport, new Rectangle(-31460, -31800, 431, 434)));
             Require(!NetEasePage.LyricsVisibleIn(viewport, new Rectangle(-31460, -32430, 431, 434)));
         });
+        run("NetEase hands a verified cover-only style picker back to the native player", () =>
+        {
+            var page = new NetEasePage { HasSongPage = true, StyleHasBackdrop = true };
+            var area = new Rectangle(40, 20, 120, 180);
+            page.Controls[NetEaseControl.StylePanel] = area;
+            Require(!page.NeedsNativeStyleWindow);
+            page.StyleOptions.Add(new NetEaseChoice(4, area));
+            Require(page.NeedsNativeStyleWindow);
+            page.Controls[NetEaseControl.Lyrics] = area;
+            Require(!page.NeedsNativeStyleWindow);
+            page.Controls.Remove(NetEaseControl.Lyrics);
+            page.Minimized = true;
+            Require(!page.NeedsNativeStyleWindow);
+            page.Minimized = false;
+            page.StyleHasBackdrop = false;
+            Require(!page.NeedsNativeStyleWindow);
+        });
         run("Native comments wait through the old lyrics snapshot and release after navigation", () =>
         {
             var controller = (WallpaperContext)FormatterServices.GetUninitializedObject(typeof(WallpaperContext));
