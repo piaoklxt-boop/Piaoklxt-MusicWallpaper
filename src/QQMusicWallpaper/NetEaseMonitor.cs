@@ -8,6 +8,7 @@ namespace QQMusicWallpaper;
 // the last snapshot while the worker talks to the accessibility provider.
 internal sealed class NetEaseMonitor
 {
+    private const int ScrollDelayMs = 180;
     private readonly object gate = new object();
     private readonly Stopwatch clock = Stopwatch.StartNew();
     private readonly Func<IntPtr, NetEasePage> read;
@@ -15,8 +16,9 @@ internal sealed class NetEaseMonitor
     internal event Action PageChanged;
     private IntPtr source;
     private int generation;
-    private bool busy, opened, allowOpen, pendingLyricScroll;
-    private long next, completed, nextHint;
+    private bool busy, opened, allowOpen, pendingToolbar;
+    private int pendingInputDelay;
+    private long next, completed, nextHint, nextToolbarHint;
     private NetEasePage page;
 
     internal NetEaseMonitor() : this(NetEaseAccessibility.Read, NetEaseAccessibility.Invoke) { }
@@ -27,8 +29,8 @@ internal sealed class NetEaseMonitor
     {
         lock (gate)
         {
-            pendingLyricScroll = false;
-            source = IntPtr.Zero; generation++; page = null; opened = false; allowOpen = false; next = nextHint = 0;
+            pendingInputDelay = 0; pendingToolbar = false;
+            source = IntPtr.Zero; generation++; page = null; opened = false; allowOpen = false; next = nextHint = nextToolbarHint = 0;
         }
     }
 
@@ -68,8 +70,7 @@ internal sealed class NetEaseMonitor
         lock (gate)
         {
             if (source == IntPtr.Zero || window != source) return;
-            if (busy) pendingLyricScroll = true;
-            else StartScan(window, 180);
+            RequestInputScan(window, ScrollDelayMs, false);
         }
     }
 
@@ -78,11 +79,22 @@ internal sealed class NetEaseMonitor
         lock (gate)
         {
             long now = clock.ElapsedMilliseconds;
-            if (source != window || source == IntPtr.Zero || busy || now < nextHint ||
-                page == null || !page.IsLyrics || page.Controls.ContainsKey(NetEaseControl.Play)) return;
-            nextHint = now + 600;
-            StartScan(window, 70);
+            if (source != window || source == IntPtr.Zero || now < nextToolbarHint || !WaitingForToolbar()) return;
+            nextToolbarHint = now + 600;
+            RequestInputScan(window, 70, true);
         }
+    }
+
+    private bool WaitingForToolbar() =>
+        page?.IsLyrics == true && !page.Minimized && !page.Controls.ContainsKey(NetEaseControl.Play);
+
+    // Called under the monitor lock. Preserve a single input refresh when an
+    // earlier scan already owns the provider. Scrolling has the longer settle time.
+    private void RequestInputScan(IntPtr window, int delay, bool toolbar)
+    {
+        if (!busy) { StartScan(window, delay, toolbar); return; }
+        pendingInputDelay = Math.Max(pendingInputDelay, delay);
+        pendingToolbar |= toolbar;
     }
 
     // The 750 ms maintenance timer observes the idle deadline on its third tick.
@@ -99,7 +111,7 @@ internal sealed class NetEaseMonitor
         return snapshot?.IsLyrics == true && !snapshot.Minimized && snapshot.Controls.Count == 1;
     }
 
-    private void StartScan(IntPtr window, int delay)
+    private void StartScan(IntPtr window, int delay, bool confirmToolbar = false)
     {
         if (busy) return;
         int epoch = generation;
@@ -148,11 +160,15 @@ internal sealed class NetEaseMonitor
                 lock (gate)
                 {
                     busy = false;
-                    if (pendingLyricScroll)
-                    {
-                        pendingLyricScroll = false;
-                        StartScan(source, 180);
-                    }
+                    int inputDelay = pendingInputDelay;
+                    bool toolbar = pendingToolbar && WaitingForToolbar();
+                    pendingInputDelay = 0;
+                    pendingToolbar = false;
+                    if (inputDelay == ScrollDelayMs || toolbar) StartScan(source, inputDelay, toolbar);
+                    else if (epoch == generation && confirmToolbar && WaitingForToolbar())
+                        // Chromium can expose the buttons after its first animation frame.
+                        // One confirmation also covers the pointer coming to rest.
+                        StartScan(source, 140);
                 }
             }
         });

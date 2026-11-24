@@ -215,6 +215,56 @@ internal static class NetEaseRegression
             current.Widget = new IntPtr(24);
             Require(!NetEaseMonitor.CanSlowRefresh(previous, current));
         });
+        run("NetEase single hover survives an in-flight read and a late native toolbar", () =>
+        {
+            using var sampling = new ManualResetEvent(false);
+            using var release = new ManualResetEvent(false);
+            int reads = 0;
+            var window = new IntPtr(36);
+            var monitor = new NetEaseMonitor(hwnd =>
+            {
+                int index = Interlocked.Increment(ref reads);
+                var result = new NetEasePage { Window = hwnd, HasSongPage = true };
+                result.Controls.Add(NetEaseControl.Lyrics, new Rectangle(10, 10, 20, 20));
+                if (index == 2) { sampling.Set(); release.WaitOne(2000); }
+                if (index >= 4) result.Controls.Add(NetEaseControl.Play, new Rectangle(30, 10, 10, 10));
+                return result;
+            }, (h, c, f) => false);
+            try
+            {
+                monitor.Request(window, false);
+                Require(SpinWait.SpinUntil(() => monitor.Latest(window) != null, 2000));
+                monitor.StructureHint(window);
+                Require(sampling.WaitOne(2000));
+                for (int i = 0; i < 8; i++) monitor.ToolbarHint(window);
+                release.Set();
+                Require(SpinWait.SpinUntil(() => monitor.Latest(window)?.Controls.ContainsKey(NetEaseControl.Play) == true, 2000));
+                Require(reads == 4);
+            }
+            finally { release.Set(); monitor.Reset(); }
+        });
+        run("NetEase leaves a hidden toolbar idle after one confirmation", () =>
+        {
+            var window = new IntPtr(38);
+            int reads = 0;
+            var monitor = new NetEaseMonitor(hwnd =>
+            {
+                Interlocked.Increment(ref reads);
+                var result = new NetEasePage { Window = hwnd, HasSongPage = true };
+                result.Controls.Add(NetEaseControl.Lyrics, new Rectangle(10, 10, 20, 20));
+                return result;
+            }, (h, c, f) => false);
+            try
+            {
+                monitor.Request(window, false);
+                Require(SpinWait.SpinUntil(() => monitor.Latest(window) != null, 2000));
+                monitor.ToolbarHint(window);
+                Require(SpinWait.SpinUntil(() => Thread.VolatileRead(ref reads) == 3, 2000));
+                Thread.Sleep(300);
+                Require(Thread.VolatileRead(ref reads) == 3);
+            }
+            finally { monitor.Reset(); }
+        });
         run("NetEase scroll schedules a trailing read while the original scan is busy", () =>
         {
             using var entered = new ManualResetEvent(false);

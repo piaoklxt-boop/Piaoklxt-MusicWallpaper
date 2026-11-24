@@ -1,6 +1,6 @@
 # Piaoklxt-MusicWallpaper
 
-Local candidate v1.6.11 adds a manual choice between QQ Music and NetEase Cloud Music in the player tab or the tray menu. Start NetEase in accessibility mode from that menu and select a song to enable the lyrics wallpaper. Single-color mode uses a confirmed lyrics play-button fill when available. Closing NetEase restores the Windows desktop. The optional `optional/netease-lyrics-fill.plugin` reads the actual CSS button fill in a user-selected compatible plugin host. Stock playback controls work independently.
+Local candidate v1.6.12 adds a manual choice between QQ Music and NetEase Cloud Music in the player tab or the tray menu. Start NetEase in accessibility mode from that menu and select a song to enable the lyrics wallpaper. Single-color mode uses a confirmed lyrics play-button fill when available. Closing NetEase restores the Windows desktop. The optional `optional/netease-lyrics-fill.plugin` reads the actual CSS button fill in a user-selected compatible plugin host. Stock playback controls work independently.
 
 v1.4.0 adds automatic virtual-desktop pinning, Explorer folder sizes, native lyric colors and media commands, plus broader app themes and smoother window movement.
 
