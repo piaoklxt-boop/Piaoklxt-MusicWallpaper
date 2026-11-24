@@ -2490,6 +2490,7 @@ internal sealed partial class WallpaperContext : ApplicationContext
 	private void QueueSetPlaybackMode(string requestedMode)
 	{
 		if (string.IsNullOrWhiteSpace(requestedMode)) return;
+        if (selectedPlayer == WallpaperPlayer.NetEase) { QueueNetEaseOrder(requestedMode); return; }
         int generation = playerGeneration;
 		ThreadPool.QueueUserWorkItem(delegate
 		{

@@ -122,6 +122,35 @@ internal static class NetEaseAccessibility
         return true;
     }
 
+    internal static bool IsStandardOrder(string value)
+    { return value == "列表循环" || value == "单曲循环" || value == "随机播放" || value == "顺序播放"; }
+
+    internal static bool SetOrder(IntPtr window, string requested, Func<bool> current)
+    {
+        if (!IsStandardOrder(requested)) return false;
+        var seen = new HashSet<string>();
+        var deadline = Stopwatch.StartNew();
+        string last = null;
+        while (current() && deadline.ElapsedMilliseconds < 3500)
+        {
+            var scan = new Scan();
+            var page = scan.Run(window);
+            if (page == null || !page.IsLyrics || page.Minimized || !IsStandardOrder(page.OrderMode) ||
+                page.Controls.ContainsKey(NetEaseControl.QueuePanel) || page.Controls.ContainsKey(NetEaseControl.QualityPanel) ||
+                !scan.Actions.TryGetValue(NetEaseControl.Order, out var button) || !current()) return false;
+            if (page.OrderMode == requested) return true;
+            if (page.OrderMode != last)
+            {
+                if (seen.Count == 3 || !seen.Add(page.OrderMode)) return false;
+                last = page.OrderMode;
+                button.accDoDefaultAction(0);
+            }
+            // A delayed update must never cause the same state to be advanced twice.
+            System.Threading.Thread.Sleep(65);
+        }
+        return false;
+    }
+
     internal static bool SelectChoice(IntPtr window, NetEaseControl panel, uint expectedId, Point point, Rectangle work, Func<bool> current, bool playRow = false)
     {
         var scan = new Scan();

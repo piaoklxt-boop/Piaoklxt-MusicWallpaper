@@ -75,6 +75,15 @@ internal static class NetEaseRegression
             Program.SetField(controller, "nativeCommentsDeadline", DateTime.UtcNow.AddSeconds(-1));
             Require(!(bool)Program.Invoke(controller, "WaitingForNativeComments", source, old));
         });
+        run("NetEase order picker only requests supported native modes", () =>
+        {
+            foreach (string mode in new[] { "列表循环", "单曲循环", "随机播放", "顺序播放" })
+            {
+                Require(NetEaseAccessibility.IsStandardOrder(mode));
+                Require(!NetEaseAccessibility.SetOrder(IntPtr.Zero, mode, () => false));
+            }
+            Require(!NetEaseAccessibility.SetOrder(IntPtr.Zero, "心动模式", () => throw new Exception("Unexpected access")));
+        });
         run("NetEase queue double-click requires consecutive clicks on the same source and row", () =>
         {
             var controller = (WallpaperContext)FormatterServices.GetUninitializedObject(typeof(WallpaperContext));
@@ -203,6 +212,38 @@ internal static class NetEaseRegression
         return 12;
     }
 
+    private static int OrderPickerCheck(NetEasePage page, string requested)
+    {
+        if (!page.Controls.ContainsKey(NetEaseControl.Order) || !NetEaseAccessibility.IsStandardOrder(requested)) return 4;
+        var ctl = ControllerFor(page);
+        using var dispatch = (Form)Activator.CreateInstance(typeof(WallpaperContext).GetNestedType("HiddenWindow",
+            System.Reflection.BindingFlags.NonPublic), new object[] { (Action)(() => { }) });
+        using var picker = new PlaybackModeOverlayForm();
+        using var notification = new NotifyIcon();
+        var handle = dispatch.Handle;
+        Program.SetField(ctl, "window", dispatch);
+        Program.SetField(ctl, "tray", notification);
+        Program.SetField(ctl, "playbackModeOverlay", picker);
+        picker.ModeRequested += mode => Program.Invoke(ctl, "QueueSetPlaybackMode", mode);
+        var work = Screen.PrimaryScreen.WorkingArea;
+        if (!(bool)Program.Invoke(ctl, "RouteNetEase", 0x0201u, Center(page.Project(NetEaseControl.Order, work)), work, (short)0)) return 5;
+        Application.DoEvents();
+        if (!picker.Visible) return 6;
+        foreach (Control layout in picker.Controls)
+            foreach (Control control in layout.Controls)
+                if (control is Button button && (string)button.Tag == requested) button.PerformClick();
+        if (picker.Visible) return 7;
+        var end = Stopwatch.StartNew();
+        while (end.ElapsedMilliseconds < 4800)
+        {
+            Thread.Sleep(110);
+            Application.DoEvents();
+            if (NetEaseAccessibility.Read(page.Window)?.OrderMode == requested)
+            { Console.WriteLine("Native mode confirmed after selecting the desktop button: " + requested); return 0; }
+        }
+        return 8;
+    }
+
     private static int DragCheck(NetEasePage page)
     {
         if (page.PositionFraction == null || !page.IsLyrics || page.Minimized) return 4;
@@ -254,6 +295,7 @@ internal static class NetEaseRegression
             page.ButtonFill.IsEmpty ? "unavailable" : page.ButtonFill.ToArgb().ToString("X8"), watch.ElapsedMilliseconds);
         if (page.QueueRows.Count > 0) Console.WriteLine("Queue rows={0} verified backdrop={1}", page.QueueRows.Count, page.QueueHasBackdrop);
         Console.WriteLine("ButtonPlaying={0} Order={1} Position={2}", page.Playing, page.OrderMode, page.PositionFraction);
+        if (args.Length == 3 && args[1] == "order-picker") return OrderPickerCheck(page, args[2]);
         if (args.Length == 3 && args[1] == "queue-play")
         {
             if (!int.TryParse(args[2], out int index) || index < 0 || index >= page.QueueRows.Count) return 4;

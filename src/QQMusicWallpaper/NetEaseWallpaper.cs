@@ -17,6 +17,8 @@ internal sealed partial class WallpaperContext
     private long lastQueueSequence;
     private int lastQueueTick;
     private Point lastQueuePoint;
+    private NetEasePage orderPickerPage;
+    private int orderRequest;
     private int playerGeneration;
     private IntPtr pendingNativeComments;
     private DateTime nativeCommentsDeadline;
@@ -95,6 +97,7 @@ internal sealed partial class WallpaperContext
         }
         DisableWallpaper(showQQ: false);
         pendingNativeComments = IntPtr.Zero;
+        orderPickerPage = null;
         netEaseEvents.Bind(IntPtr.Zero);
         netEase.Reset();
         ClearPlayerControls();
@@ -211,6 +214,18 @@ internal sealed partial class WallpaperContext
         foreach (var control in page.Controls.Keys)
         {
             if (!page.Project(control, work).Contains(point)) continue;
+            if (control == NetEaseControl.Order && NetEaseAccessibility.IsStandardOrder(page.OrderMode) &&
+                (Control.ModifierKeys & Keys.Shift) == Keys.None)
+            {
+                long sequence = Interlocked.Read(ref desktopClickSequence);
+                window.BeginInvoke((Action)delegate
+                {
+                    if (sequence != Interlocked.Read(ref desktopClickSequence) || !NetEaseCurrent(page)) return;
+                    orderPickerPage = page;
+                    playbackModeOverlay.ShowModes(page.Project(control, work), page.OrderMode);
+                });
+                return true;
+            }
             if (control == NetEaseControl.Comments) { OpenNativeNetEaseComments(page); return true; }
             if (control == NetEaseControl.Volume) { QueueNetEaseVolume(page, work, 0); return true; }
             if (control == NetEaseControl.Play || control == NetEaseControl.Previous || control == NetEaseControl.Next || control == NetEaseControl.Order || control == NetEaseControl.Playlist ||
@@ -364,11 +379,19 @@ internal sealed partial class WallpaperContext
     {
         int generation = playerGeneration;
         long click = Interlocked.Read(ref desktopClickSequence);
+        int ordered = control == NetEaseControl.Order ? Interlocked.Increment(ref orderRequest) : 0;
         ThreadPool.QueueUserWorkItem(_ =>
         {
             try
             {
                 if (generation != playerGeneration || !NetEaseCurrent(page)) return;
+                if (control == NetEaseControl.Order)
+                {
+                    lock (netEase)
+                        NetEaseAccessibility.Invoke(page.Window, control, () => generation == playerGeneration &&
+                            ordered == Interlocked.CompareExchange(ref orderRequest, 0, 0) && NetEaseCurrent(page));
+                    return;
+                }
                 if (control == NetEaseControl.Play || control == NetEaseControl.Previous || control == NetEaseControl.Next)
                 {
                     var command = control == NetEaseControl.Play ? MediaSessionCommand.Toggle :
@@ -386,6 +409,37 @@ internal sealed partial class WallpaperContext
                 else coordinator.Finish(request, InteractionOutcome.DispatchFailed);
             }
             catch (Exception error) { RuntimeLog.Write("NetEase button: " + error.GetType().Name); }
+        });
+    }
+
+    private void QueueNetEaseOrder(string requestedMode)
+    {
+        var page = orderPickerPage;
+        orderPickerPage = null;
+        if (!NetEaseCurrent(page) || !NetEaseAccessibility.IsStandardOrder(requestedMode)) return;
+        int generation = playerGeneration;
+        int request = Interlocked.Increment(ref orderRequest);
+        ThreadPool.QueueUserWorkItem(_ =>
+        {
+            Func<bool> current = () => generation == playerGeneration && request == Interlocked.CompareExchange(ref orderRequest, 0, 0) && NetEaseCurrent(page);
+            try
+            {
+                lock (netEase)
+                {
+                    if (!current()) return;
+                    var anchor = page.Controls[NetEaseControl.Order];
+                    NetEaseInput.Post(page, new Point(anchor.Left + anchor.Width / 2, anchor.Top + anchor.Height / 2),
+                        page.SourceBounds, WmMouseMove, IntPtr.Zero);
+                    Thread.Sleep(100);
+                    bool applied = NetEaseAccessibility.SetOrder(page.Window, requestedMode, current);
+                    RuntimeLog.Write("NetEase playback order confirmed=" + applied);
+                    if (!applied && current()) window.BeginInvoke((Action)delegate
+                    {
+                        if (current()) tray.ShowBalloonTip(2200, "网易云音乐", "未能确认所选播放顺序，请查看播放器当前模式。", ToolTipIcon.Info);
+                    });
+                }
+            }
+            catch (Exception error) { RuntimeLog.Write("NetEase playback order: " + error.GetType().Name); }
         });
     }
 
