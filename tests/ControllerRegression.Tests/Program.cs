@@ -927,8 +927,8 @@ internal static class Program
         bool accepted = NetEaseInput.CommitDrag(start, rail, bounds, rail.Right + 20,
             h => ++reads == 1 ? hidden : reads == 2 ? partial : expanded, p => true);
         Application.DoEvents();
-        Assert(accepted && reads == 3 && source.PointerMoves == 2 && source.Clicks.Count == 1 && source.ButtonUps == 1,
-            "Hidden rail did not receive exactly two hovers and one confirmed click pair.");
+        Assert(accepted && reads == 3 && source.PointerMoves == 3 && source.Clicks.Count == 1 && source.ButtonUps == 1,
+            "Hidden rail did not receive two reveal moves, a target move and one click pair.");
         Assert(source.Clicks[0] == new Point(rail.Right - 1 - bounds.Left, rail.Top + 1 - bounds.Top), "Seek was not clamped to the endpoint.");
         var moved = Snapshot(true);
         moved.Controls[NetEaseControl.Progress] = new Rectangle(rail.X, rail.Y + 4, rail.Width, rail.Height);
@@ -951,6 +951,25 @@ internal static class Program
             "Superseded gesture accepted a seek.");
         Application.DoEvents();
         Assert(source.Clicks.Count == 1 && source.ButtonUps == 1, "A stale seek delivered another click.");
+        foreach (var result in new[] { DirectActionResult.Delivered, DirectActionResult.Rejected, DirectActionResult.Uncertain })
+        {
+            int calls = 0;
+            bool ok = NetEaseInput.CommitDrag(start, rail, bounds, rail.Right, h => expanded, p => true,
+                (id, fraction, valid) => { calls++; Assert(id == pid && fraction == 1 && valid(), "Bad session target."); return result; });
+            Application.DoEvents();
+            Assert(calls == 1 && ok == (result == DirectActionResult.Delivered) && source.Clicks.Count == 1,
+                "A definitive or uncertain session result produced another seek.");
+        }
+        foreach (var invalid in new[] { ordinary, other, moved, popup })
+        {
+            bool ok = NetEaseInput.CommitDrag(start, rail, bounds, rail.Left, h => invalid, p => true,
+                (id, f, valid) => valid() ? DirectActionResult.Delivered : DirectActionResult.Rejected);
+            Assert(!ok, "A stale session gesture passed its final check.");
+        }
+        Assert(NetEaseInput.CommitDrag(start, rail, bounds, rail.Left, h => expanded, p => true,
+            (id, f, valid) => DirectActionResult.Unsupported), "Unavailable session failed to use the rail.");
+        Application.DoEvents();
+        Assert(source.Clicks.Count == 2 && source.ButtonUps == 2, "Unavailable session needs exactly one rail click.");
     }
 
     private sealed class TestSourceWindow : NativeWindow, IDisposable

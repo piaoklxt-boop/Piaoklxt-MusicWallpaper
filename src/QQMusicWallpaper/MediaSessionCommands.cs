@@ -64,11 +64,39 @@ internal static class MediaSessionCommands
     }
     internal static DirectActionResult Execute(WallpaperPlayer player, uint processId, MediaSessionCommand command, long positionTicks)
     {
-        bool attempted = false;
+        return ExecuteCore(player, processId, command, positionTicks, null, null);
+    }
+
+    internal static DirectActionResult SeekNetEase(uint processId, double fraction, Func<bool> current)
+    {
+        if (!(fraction >= 0 && fraction <= 1)) return DirectActionResult.Rejected;
+        return ExecuteCore(WallpaperPlayer.NetEase, processId, MediaSessionCommand.Seek, 0, fraction, current);
+    }
+
+    private static DirectActionResult ExecuteCore(WallpaperPlayer player, uint processId, MediaSessionCommand command,
+        long positionTicks, double? fraction, Func<bool> current)
+    {
         try
         {
             if (!UniquePlayer(player, processId)) return DirectActionResult.Rejected;
-            object session = Session(player); if (session == null) return DirectActionResult.Unsupported;
+            object session = Session(player);
+            if (session == null) return DirectActionResult.Unsupported;
+            return SendToSession(session, command, positionTicks, fraction,
+                () => UniquePlayer(player, processId) && (current == null || current()));
+        }
+        catch (Exception error)
+        {
+            RuntimeLog.Write("Media session lookup: " + error.GetType().Name);
+            return DirectActionResult.Unsupported;
+        }
+    }
+
+    private static DirectActionResult SendToSession(object session, MediaSessionCommand command, long positionTicks,
+        double? fraction, Func<bool> current)
+    {
+        bool attempted = false;
+        try
+        {
             Type sessionType = WinType(Prefix);
             object info = Call(session, sessionType, "GetPlaybackInfo");
             object controls = Property(info, WinType(Prefix + "PlaybackInfo"), "Controls");
@@ -84,7 +112,18 @@ internal static class MediaSessionCommands
                 default: return DirectActionResult.Unsupported;
             }
             if (!(bool)Property(controls, WinType(Prefix + "PlaybackControls"), capability)) return DirectActionResult.Unsupported;
-            if (!UniquePlayer(player, processId)) return DirectActionResult.Rejected;
+            if (fraction.HasValue)
+            {
+                var timeline = Call(session, sessionType, "GetTimelineProperties");
+                var timelineType = WinType(Prefix + "TimelineProperties");
+                long ticks(string property) => ((TimeSpan)Property(timeline, timelineType, property)).Ticks;
+                long start = ticks("StartTime"), end = ticks("EndTime");
+                long min = ticks("MinSeekTime"), max = ticks("MaxSeekTime");
+                if (start < 0 || end <= start || max <= min) return DirectActionResult.Unsupported;
+                positionTicks = start + (long)Math.Round((end - start) * (decimal)fraction.Value);
+                if (positionTicks < min || positionTicks > max) return DirectActionResult.Rejected;
+            }
+            if (!current()) return DirectActionResult.Rejected;
             if (command == MediaSessionCommand.Seek && positionTicks < 0) return DirectActionResult.Rejected;
             attempted = true;
             object operation = Call(session, sessionType, method, command == MediaSessionCommand.Seek ? new object[] { positionTicks } : new object[0]);

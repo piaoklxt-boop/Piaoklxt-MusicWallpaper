@@ -14,6 +14,15 @@ internal static class NetEaseRegression
 
     internal static void Register(Action<string, Action> run)
     {
+        run("NetEase progress reads the playback property including both endpoints", () =>
+        {
+            Require(NetEaseAccessibility.TrackPosition("--cache-percent:100%; --track-precent:59.24%") == 59.24 / 100);
+            Require(NetEaseAccessibility.TrackPosition("--track-precent:0%; --cache-percent:99%") == 0);
+            Require(NetEaseAccessibility.TrackPosition("--track-precent:100%") == 1);
+            foreach (var style in new[] { null, "--cache-percent:100%", "--track-precent:15",
+                "--track-precent:101%", "--track-precent:-1%", "--track-precent:NaN%", "--track-precent:6%;--track-precent:8%" })
+                Require(!NetEaseAccessibility.TrackPosition(style).HasValue);
+        });
         run("NetEase selector preserves legacy and unknown settings", () =>
         {
             Require(PlayerWindows.Parse(null) == WallpaperPlayer.QQMusic && PlayerWindows.Parse("other") == WallpaperPlayer.QQMusic);
@@ -708,17 +717,18 @@ internal static class NetEaseRegression
         }
         finally
         {
-            var restore = NetEaseAccessibility.Read(page.Window);
-            if (hold && restore?.IsLyrics == true && !restore.Controls.ContainsKey(NetEaseControl.Progress))
+            int originalX = rail.Left + (int)Math.Round(before * (rail.Width - 1));
+            bool posted = NetEaseInput.CommitDrag(page, rail, work, originalX, NetEaseAccessibility.Read,
+                live => PlayerWindows.IsNetEase(live.Window, page.ProcessId));
+            for (int i = 0; posted && i < 16 && !restored; i++)
             {
-                NetEaseInput.Post(restore, start, work, 0x0200, IntPtr.Zero);
-                Thread.Sleep(400);
-                restore = NetEaseAccessibility.Read(page.Window);
+                Thread.Sleep(120);
+                var after = NetEaseAccessibility.Read(page.Window);
+                restored = after?.PositionFraction != null && Math.Abs(after.PositionFraction.Value - before) < .002 &&
+                    after.Playing == page.Playing;
+                if (!restored && after?.IsLyrics == true && !after.Controls.ContainsKey(NetEaseControl.Progress))
+                    NetEaseInput.Post(after, start, work, 0x0200, IntPtr.Zero);
             }
-            NetEaseInput.Seek(restore, before, () => PlayerWindows.IsNetEase(page.Window, page.ProcessId));
-            Thread.Sleep(250);
-            var after = NetEaseAccessibility.Read(page.Window);
-            restored = after?.PositionFraction != null && Math.Abs(after.PositionFraction.Value - before) < .035;
             Console.WriteLine("Original position restored=" + restored);
         }
         return committed && restored ? 0 : 7;

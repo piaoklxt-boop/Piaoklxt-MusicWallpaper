@@ -284,6 +284,24 @@ internal static class NetEaseAccessibility
         return true;
     }
 
+    internal static double? TrackPosition(string style)
+    {
+        // Spelling is the player's own property. The separate cache percentage is buffered audio.
+        if (string.IsNullOrEmpty(style)) return null;
+        double? position = null;
+        foreach (string declaration in style.Split(';'))
+        {
+            int colon = declaration.IndexOf(':');
+            if (colon < 0 || declaration.Substring(0, colon).Trim() != "--track-precent") continue;
+            string value = declaration.Substring(colon + 1).Trim();
+            if (position.HasValue || !value.EndsWith("%", StringComparison.Ordinal) ||
+                !double.TryParse(value.Substring(0, value.Length - 1), NumberStyles.AllowDecimalPoint,
+                    CultureInfo.InvariantCulture, out double percent) || !(percent >= 0 && percent <= 100)) return null;
+            position = percent / 100;
+        }
+        return position;
+    }
+
     internal static Color ParseFill(string css)
     {
         if (string.IsNullOrEmpty(css)) return Color.Empty;
@@ -752,19 +770,19 @@ internal static class NetEaseAccessibility
 
         private void ReadProgress(IAccessible node)
         {
-            // Only report a proportion if the accessibility provider exposes a
-            // real slider value or a distinct filled track inside this slider.
+            // Prefer the slider's numeric and CSS values before inspecting a filled child track.
             var dom = Dom(node);
             if (dom == null) return;
-            string[] values = new string[3];
-            dom.NamedAttributes(3, new[] { "aria-valuenow", "aria-valuemin", "aria-valuemax" }, namespaces, values);
+            string[] values = new string[4];
+            dom.NamedAttributes(4, new[] { "aria-valuenow", "aria-valuemin", "aria-valuemax", "style" }, namespaces, values);
             if (double.TryParse(values[0], NumberStyles.Float, CultureInfo.InvariantCulture, out double now) &&
                 double.TryParse(values[2], NumberStyles.Float, CultureInfo.InvariantCulture, out double max))
             {
                 double.TryParse(values[1], NumberStyles.Float, CultureInfo.InvariantCulture, out double min);
                 if (max > min && now >= min && now <= max) { page.PositionFraction = (now - min) / (max - min); return; }
             }
-            if (!page.Controls.TryGetValue(NetEaseControl.Progress, out Rectangle track)) return;
+            page.PositionFraction = TrackPosition(values[3]);
+            if (page.PositionFraction.HasValue || !page.Controls.TryGetValue(NetEaseControl.Progress, out Rectangle track)) return;
             double? fraction = null;
             for (int i = 1; i <= Math.Min(node.accChildCount, 8); i++)
             {

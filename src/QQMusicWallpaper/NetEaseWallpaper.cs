@@ -418,7 +418,8 @@ internal sealed partial class WallpaperContext
             try
             {
                 NetEaseInput.CommitDrag(page, timeline, work, pointer.X, NetEaseAccessibility.Read,
-                    live => generation == playerGeneration && sequence == Interlocked.Read(ref desktopClickSequence) && NetEaseCurrent(live));
+                    live => generation == playerGeneration && sequence == Interlocked.Read(ref desktopClickSequence) && NetEaseCurrent(live),
+                    MediaSessionCommands.SeekNetEase);
             }
             catch (Exception error) { RuntimeLog.Write("NetEase seek: " + error.GetType().Name); }
         });

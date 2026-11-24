@@ -35,11 +35,23 @@ internal static class NetEaseInput
     }
 
     internal static bool CommitDrag(NetEasePage start, Rectangle timeline, Rectangle work, int pointerX,
-        Func<IntPtr, NetEasePage> read, Func<NetEasePage, bool> current)
+        Func<IntPtr, NetEasePage> read, Func<NetEasePage, bool> current,
+        Func<uint, double, Func<bool>, DirectActionResult> mediaSeek = null)
     {
         if (start == null || !current(start) || timeline.Width <= 1 || start.Project(NetEaseControl.Progress, work) != timeline) return false;
         if (!start.Controls.TryGetValue(NetEaseControl.Progress, out var rail) || rail.Width < 2) return false;
         double fraction = (double)Math.Max(0, Math.Min(timeline.Width - 1, pointerX - timeline.Left)) / (timeline.Width - 1);
+        if (mediaSeek != null)
+        {
+            var result = mediaSeek(start.ProcessId, fraction, () =>
+            {
+                if (!current(start)) return false;
+                var latest = read(start.Window);
+                return latest != null && latest.IsLyrics && latest.MatchesSeekWindow(start) && current(latest) &&
+                    (!latest.Controls.TryGetValue(NetEaseControl.Progress, out var visible) || SameRail(visible, rail));
+            });
+            if (result != DirectActionResult.Unsupported) return result == DirectActionResult.Delivered;
+        }
         bool revealed = false;
         var wait = System.Diagnostics.Stopwatch.StartNew();
         for (int attempt = 0; attempt < 5 && wait.ElapsedMilliseconds < 1200; attempt++)
@@ -61,8 +73,7 @@ internal static class NetEaseInput
             if (live.Controls.TryGetValue(NetEaseControl.Progress, out var confirmed))
             {
                 // Hover can expand a 3 px rail to 8 px around the same center.
-                if (confirmed.Left != rail.Left || confirmed.Width != rail.Width ||
-                    confirmed.Top + confirmed.Height / 2 != rail.Top + rail.Height / 2) return false;
+                if (!SameRail(confirmed, rail)) return false;
                 return Seek(live, fraction, () => current(live));
             }
             if (revealed) continue;
@@ -78,12 +89,19 @@ internal static class NetEaseInput
         return false;
     }
 
+    private static bool SameRail(Rectangle live, Rectangle start)
+    {
+        return live.Left == start.Left && live.Width == start.Width &&
+            live.Top + live.Height / 2 == start.Top + start.Height / 2;
+    }
+
     internal static bool Seek(NetEasePage live, double fraction, Func<bool> current)
     {
         if (live == null || !live.IsLyrics || live.Minimized || live.HasPopup || fraction < 0 || fraction > 1 || double.IsNaN(fraction) ||
             !live.Controls.TryGetValue(NetEaseControl.Progress, out Rectangle rect) || !current()) return false;
         var point = new Point(rect.Left + (int)Math.Round(fraction * (rect.Width - 1)), rect.Top + rect.Height / 2);
-        if (!Post(live, point, live.SourceBounds, 0x0201, new IntPtr(1))) return false;
+        if (!Post(live, point, live.SourceBounds, 0x0200, IntPtr.Zero) || !current() ||
+            !Post(live, point, live.SourceBounds, 0x0201, new IntPtr(1))) return false;
         return Post(live, point, live.SourceBounds, 0x0202, IntPtr.Zero);
     }
 }
