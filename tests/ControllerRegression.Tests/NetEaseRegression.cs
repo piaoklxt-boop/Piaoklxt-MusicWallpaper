@@ -439,6 +439,38 @@ internal static class NetEaseRegression
             }
             finally { monitor.Reset(); }
         });
+        run("NetEase keeps a verified renderer through expired controls without reusing them for input", () =>
+        {
+            var window = new IntPtr(47);
+            var lyrics = new NetEasePage { Window = window, HasSongPage = true };
+            lyrics.Controls[NetEaseControl.Lyrics] = new Rectangle(10, 10, 100, 40);
+            var ordinary = new NetEasePage { Window = window };
+            ordinary.Controls[NetEaseControl.OpenLyrics] = new Rectangle(0, 0, 10, 10);
+            int reads = 0, verified = 0;
+            var monitor = new NetEaseMonitor(h => {
+                int pass = Interlocked.Increment(ref reads);
+                return pass == 1 ? lyrics : pass == 2 ? null : ordinary;
+            }, (h, c, valid) => false, previous => { Interlocked.Increment(ref verified); return previous == lyrics; });
+            try
+            {
+                monitor.Request(window, false);
+                Require(SpinWait.SpinUntil(() => monitor.Latest(window) == lyrics, 2000));
+                const System.Reflection.BindingFlags fields = System.Reflection.BindingFlags.NonPublic | System.Reflection.BindingFlags.Instance;
+                typeof(NetEaseMonitor).GetField("completed", fields).SetValue(monitor, -4000L);
+                Require(monitor.Latest(window) == null && monitor.KeepExistingCapture(window, out var stale) && stale == null);
+                typeof(NetEaseMonitor).GetField("lastLyricsCheck", fields).SetValue(monitor, -16000L);
+                Require(!monitor.KeepExistingCapture(window, out _));
+                monitor.LyricScrollHint(window);
+                Require(SpinWait.SpinUntil(() => monitor.KeepExistingCapture(window, out _), 2000));
+                Require(verified == 1 && monitor.Latest(window) == null && !monitor.KeepExistingCapture(new IntPtr(48), out _));
+                monitor.LyricScrollHint(window);
+                Require(SpinWait.SpinUntil(() => monitor.Latest(window) == ordinary, 2000));
+                Require(!monitor.KeepExistingCapture(window, out var observed) && observed == ordinary);
+                monitor.Reset();
+                Require(!monitor.KeepExistingCapture(window, out _));
+            }
+            finally { monitor.Reset(); }
+        });
         run("NetEase rechecks an ordinary page after a structure event races a lyrics read", () =>
         {
             var source = new IntPtr(119);

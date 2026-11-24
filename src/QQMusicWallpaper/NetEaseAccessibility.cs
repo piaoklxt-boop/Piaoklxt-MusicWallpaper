@@ -31,6 +31,8 @@ internal sealed class NetEasePage
     }
     internal Rectangle SourceBounds, SongViewport;
     internal bool HasSongPage, Minimized, Hidden;
+    internal int[] LyricsPath;
+    internal int SongDepth;
     internal bool CanAttach(IntPtr source, bool visible) => Window == source && IsLyrics && Hidden == !visible;
     internal readonly Dictionary<NetEaseControl, Rectangle> Controls = new Dictionary<NetEaseControl, Rectangle>();
     internal Color ButtonFill;
@@ -345,6 +347,8 @@ internal static class NetEaseAccessibility
         return ParseFill("#" + property.Substring(colon + 1));
     }
 
+    internal static bool VerifyLyrics(NetEasePage prior) => Scan.VerifyLyrics(prior);
+
     private sealed class Scan
     {
         private readonly bool volumeRequested;
@@ -362,6 +366,8 @@ internal static class NetEaseAccessibility
         private Color pluginFill;
         private int coverCount;
         private int pluginFields;
+        private readonly int[] path = new int[24];
+        private int songDepth;
         private int visited;
         private readonly Stopwatch watch = Stopwatch.StartNew();
         private bool expired;
@@ -376,12 +382,48 @@ internal static class NetEaseAccessibility
             page.SourceBounds = Rectangle.FromLTRB(before.Left, before.Top, before.Right, before.Bottom);
             page.Widget = PlayerWindows.BrowserWidget(window);
             Guid iid = typeof(IAccessible).GUID;
-            if (page.Widget == IntPtr.Zero || AccessibleObjectFromWindow(page.Widget, unchecked((uint)-4), ref iid, out object obj) != 0) return page;
-            Visit(obj as IAccessible, 0, false, false, false);
+            if (page.Widget == IntPtr.Zero || AccessibleObjectFromWindow(page.Widget, unchecked((uint)-4), ref iid, out object obj) != 0 ||
+                !(obj is IAccessible root)) return null;
+            Visit(root, 0, false, false, false);
             if (expired || page.Hidden == Native.IsWindowVisible(window) || !PlayerWindows.IsNetEase(window, page.ProcessId) || !Native.GetWindowRect(window, out var after) ||
                 before.Left != after.Left || before.Top != after.Top || before.Right != after.Right || before.Bottom != after.Bottom) return null;
             page.ResolveButtonFill(pluginFill, pluginFields);
             return page;
+        }
+
+        // Replay only the last verified child path. Never reuse a COM object or old hit rectangle.
+        internal static bool VerifyLyrics(NetEasePage prior)
+        {
+            if (prior?.LyricsPath == null || !PlayerWindows.IsNetEase(prior.Window, prior.ProcessId) ||
+                !Native.IsWindowVisible(prior.Window) || Native.IsIconic(prior.Window) ||
+                PlayerWindows.BrowserWidget(prior.Window) != prior.Widget) return false;
+            try
+            {
+                Guid iid = typeof(IAccessible).GUID;
+                if (AccessibleObjectFromWindow(prior.Widget, unchecked((uint)-4), ref iid, out object root) != 0) return false;
+                var node = root as IAccessible;
+                Rectangle viewport = Rectangle.Empty;
+                for (int depth = 0; depth <= prior.LyricsPath.Length; depth++)
+                {
+                    if (node == null) return false;
+                    if (depth == prior.SongDepth)
+                    {
+                        if (Attribute(node, "id") != "page_pc_songplay") return false;
+                        node.accLocation(out int sx, out int sy, out int sw, out int sh, 0);
+                        viewport = new Rectangle(sx, sy, sw, sh);
+                    }
+                    if (depth == prior.LyricsPath.Length) break;
+                    node = node.get_accChild(prior.LyricsPath[depth]) as IAccessible;
+                }
+                if (Attribute(node, "id") != "mod_pc_lyric_record" || Attribute(node, "data-testid") != "tid_lyricdisplay_list" ||
+                    !Native.GetWindowRect(prior.Window, out var bounds)) return false;
+                node.accLocation(out int x, out int y, out int w, out int h, 0);
+                viewport.Intersect(Rectangle.FromLTRB(bounds.Left, bounds.Top, bounds.Right, bounds.Bottom));
+                return NetEasePage.LyricsVisibleIn(viewport, new Rectangle(x, y, w, h)) &&
+                    PlayerWindows.IsNetEase(prior.Window, prior.ProcessId) && Native.IsWindowVisible(prior.Window);
+            }
+            catch (COMException) { return false; }
+            catch (ArgumentException) { return false; }
         }
 
         private static ISimpleDom Dom(IAccessible node)
@@ -472,6 +514,7 @@ internal static class NetEaseAccessibility
                 {
                     song = true;
                     page.HasSongPage = true;
+                    songDepth = depth;
                     string metadata = Attribute(node, "data-log");
                     page.UseDomainColors = metadata != null && metadata.Length <= 4096 &&
                         System.Text.RegularExpressions.Regex.IsMatch(metadata, @"""effectid""\s*:\s*""?10441003""?\s*[,}]");
@@ -491,7 +534,16 @@ internal static class NetEaseAccessibility
                 if (song && test == "tid_tracktitle_artist") ReadTrack(node);
                 bar |= id == "page_pc_mini_bar";
                 if (song && id == "mod_pc_lyric_record" && test == "tid_lyricdisplay_list")
-                { Add(NetEaseControl.Lyrics, node); return; }
+                {
+                    Add(NetEaseControl.Lyrics, node);
+                    if (page.IsLyrics)
+                    {
+                        page.LyricsPath = new int[depth];
+                        Array.Copy(path, page.LyricsPath, depth);
+                        page.SongDepth = songDepth;
+                    }
+                    return;
+                }
                 if (song && !bar && aria == "play" && values[3] == "img")
                     ReadLyricTime(node);
                 if (bar)
@@ -535,6 +587,7 @@ internal static class NetEaseAccessibility
             int children = node.accChildCount;
             for (int index = 1; index <= children && !expired; index++)
             {
+                path[depth] = index;
                 try { Visit(node.get_accChild(index) as IAccessible, depth + 1, song, bar, order); }
                 catch (COMException) { }
                 catch (ArgumentException) { }

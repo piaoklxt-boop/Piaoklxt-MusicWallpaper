@@ -13,6 +13,8 @@ internal sealed class NetEaseMonitor
     private readonly Stopwatch clock = Stopwatch.StartNew();
     private readonly Func<IntPtr, NetEasePage> read;
     private readonly Func<IntPtr, NetEaseControl, Func<bool>, bool> invoke;
+    private readonly Func<NetEasePage, bool> verifyLyrics;
+    private long lastLyricsCheck;
     internal event Action PageChanged;
     private IntPtr source, hiddenWindow;
     private uint sourcePid, hiddenPid;
@@ -23,9 +25,10 @@ internal sealed class NetEaseMonitor
     private long next, completed, nextHint, nextToolbarHint;
     private NetEasePage page;
 
-    internal NetEaseMonitor() : this(NetEaseAccessibility.Read, NetEaseAccessibility.Invoke) { }
-    internal NetEaseMonitor(Func<IntPtr, NetEasePage> read, Func<IntPtr, NetEaseControl, Func<bool>, bool> invoke)
-    { this.read = read; this.invoke = invoke; }
+    internal NetEaseMonitor() : this(NetEaseAccessibility.Read, NetEaseAccessibility.Invoke, NetEaseAccessibility.VerifyLyrics) { }
+    internal NetEaseMonitor(Func<IntPtr, NetEasePage> read, Func<IntPtr, NetEaseControl, Func<bool>, bool> invoke,
+        Func<NetEasePage, bool> verifyLyrics = null)
+    { this.read = read; this.invoke = invoke; this.verifyLyrics = verifyLyrics; }
 
     internal void Reset()
     {
@@ -33,7 +36,7 @@ internal sealed class NetEaseMonitor
         {
             pendingInputDelay = 0; pendingToolbar = false; pendingStructure = false;
             hiddenWindow = IntPtr.Zero; hiddenPid = sourcePid = 0;
-            source = IntPtr.Zero; generation++; page = null; opened = false; allowOpen = false; next = nextHint = nextToolbarHint = 0;
+            source = IntPtr.Zero; generation++; page = null; lastLyricsCheck = 0; opened = false; allowOpen = false; next = nextHint = nextToolbarHint = 0;
         }
     }
 
@@ -54,6 +57,17 @@ internal sealed class NetEaseMonitor
     {
         lock (gate)
             return source != IntPtr.Zero && source == window && clock.ElapsedMilliseconds - completed < 3000 ? page : null;
+    }
+
+    // Capture can survive a slow provider. Input, theme sampling and initial attachment still use Latest.
+    internal bool KeepExistingCapture(IntPtr window, out NetEasePage observed)
+    {
+        lock (gate)
+        {
+            observed = Latest(window);
+            return source == window && window != IntPtr.Zero && page?.IsLyrics == true &&
+                clock.ElapsedMilliseconds - lastLyricsCheck < 15000;
+        }
     }
 
     internal NetEasePage Current { get { lock (gate) return Latest(source); } }
@@ -149,6 +163,13 @@ internal sealed class NetEaseMonitor
         return snapshot?.IsLyrics == true && !snapshot.Minimized && snapshot.Controls.Count == 1;
     }
 
+    private NetEasePage ReadPage(IntPtr window)
+    {
+        try { return read(window); }
+        catch (System.Runtime.InteropServices.COMException) { return null; }
+        catch (ArgumentException) { return null; }
+    }
+
     private void StartScan(IntPtr window, int delay, bool confirmToolbar = false)
     {
         if (busy) return;
@@ -167,7 +188,7 @@ internal sealed class NetEaseMonitor
                     // The read covers events received before it starts. Events during it need one later snapshot.
                     pendingStructure = false;
                 }
-                NetEasePage result = read(window);
+                NetEasePage result = ReadPage(window);
                 bool confirmPage;
                 lock (gate)
                 {
@@ -183,17 +204,26 @@ internal sealed class NetEaseMonitor
                     // Confirm an unidentifiable transition before tearing down capture.
                     Thread.Sleep(140);
                     lock (gate) { if (epoch != generation) return; }
-                    result = read(window);
+                    result = ReadPage(window);
+                }
+                if (result == null)
+                {
+                    NetEasePage previous;
+                    lock (gate) { if (generation != epoch) return; previous = page; }
+                    if (previous?.IsLyrics == true && verifyLyrics != null && verifyLyrics(previous))
+                    {
+                        lock (gate) { if (generation == epoch && page == previous) lastLyricsCheck = clock.ElapsedMilliseconds; }
+                    }
+                    return;
                 }
                 bool expand, changed;
                 lock (gate)
                 {
                     if (epoch != generation) return;
-                    // A resize can invalidate a whole scan. Keep the previous
-                    // verified result only until its existing deadline.
-                    if (result == null) return;
+                    // Only a complete read can publish new input bounds.
                     changed = (page?.IsLyrics == true) != result.IsLyrics;
                     completed = clock.ElapsedMilliseconds;
+                    if (result.IsLyrics) lastLyricsCheck = completed;
                     if (delay == 0 && completed - started < 350 && CanSlowRefresh(page, result))
                         next = started + 2100;
                     page = result;

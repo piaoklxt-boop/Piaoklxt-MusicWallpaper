@@ -756,13 +756,12 @@ internal sealed partial class WallpaperContext : ApplicationContext
 		}
         if (embedded && selectedPlayer == WallpaperPlayer.NetEase)
         {
-            var page = netEase.Latest(qqWindow);
-            if (page == null || !page.IsLyrics)
+            if (!netEase.KeepExistingCapture(qqWindow, out var page))
             {
                 bool readingNativePage = sourcePresented && IsQQMusicWindow(Native.GetForegroundWindow());
                 // The cover-only layout keeps its style picker open after the lyrics disappear.
                 // Return that picker to the user with the original window.
-                Log("NetEase capture released: " + (page == null ? "lyrics snapshot unavailable" :
+                Log("NetEase capture released: " + (page == null ? "lyrics could not be verified for 15 seconds" :
                     page.Hidden ? "hidden window without verified lyrics" : "non-lyrics page") + ".");
                 DisableWallpaper(showQQ: readingNativePage || page?.NeedsNativeStyleWindow == true);
                 return;
