@@ -241,7 +241,9 @@ internal static class NetEaseRegression
         {
             Thread.Sleep(120);
             open = NetEaseAccessibility.Read(page.Window);
-            if (open != null && open.Controls.ContainsKey(panel)) break;
+            if (open != null && open.Controls.ContainsKey(panel) &&
+                (panel != NetEaseControl.StylePanel || open.StyleHasBackdrop && open.StyleOptions.Count > 0 &&
+                    open.Controls.ContainsKey(NetEaseControl.StyleScroll))) break;
         }
         if (open == null || !open.Controls.ContainsKey(panel)) return 8;
         var controls = ControllerFor(open);
@@ -257,13 +259,14 @@ internal static class NetEaseRegression
             var viewport = open.Project(panel == NetEaseControl.QueuePanel ? NetEaseControl.QueueScroll :
                 panel == NetEaseControl.StylePanel ? NetEaseControl.StyleScroll : panel, work);
             if (!(bool)Program.Invoke(controls, "RouteNetEase", 0x020au, Center(viewport), work, (short)-120)) return 11;
-            Thread.Sleep(240);
             bool scrolled = panel != NetEaseControl.StylePanel;
-            if (!scrolled)
+            Thread.Sleep(220);
+            for (int i = 0; !scrolled && i < 6; i++)
             {
                 var moved = NetEaseAccessibility.Read(page.Window);
                 scrolled = moved != null && moved.StyleOptions.Exists(item => options.Exists(
                     prior => prior.Id == item.Id && prior.Bounds.Top != item.Bounds.Top));
+                if (!scrolled) Thread.Sleep(80);
             }
             Program.Invoke(controls, "RouteNetEase", 0x020au, Center(viewport), work, (short)120);
             if (!scrolled) return 13;
