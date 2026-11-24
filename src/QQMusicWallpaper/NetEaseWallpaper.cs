@@ -191,10 +191,24 @@ internal sealed partial class WallpaperContext
                 QueueNetEaseVolume(page, work, wheel);
                 return true;
             }
-            return page.Project(NetEaseControl.Lyrics, work).Contains(point) &&
-                NetEaseInput.Post(page, point, work, WmMouseWheel, new IntPtr((long)(ushort)wheel << 16));
+            if (!page.Project(NetEaseControl.Lyrics, work).Contains(point) ||
+                !NetEaseInput.Post(page, point, work, WmMouseWheel, new IntPtr((long)(ushort)wheel << 16))) return false;
+            netEase.LyricScrollHint(page.Window);
+            return true;
         }
         if (message != WmLButtonDown) return false;
+        if (page.Project(NetEaseControl.LyricTime, work).Contains(point))
+        {
+            long click = Interlocked.Read(ref desktopClickSequence);
+            int generation = playerGeneration;
+            ThreadPool.QueueUserWorkItem(_ =>
+            {
+                try { NetEaseAccessibility.PlayFromLyricTime(page, point, work, () => generation == playerGeneration &&
+                    click == Interlocked.Read(ref desktopClickSequence) && NetEaseCurrent(page)); }
+                catch (Exception error) { RuntimeLog.Write("NetEase lyric timestamp: " + error.GetType().Name); }
+            });
+            return true;
+        }
         Rectangle timeline = page.Project(NetEaseControl.Progress, work);
         if (!timeline.IsEmpty)
         {

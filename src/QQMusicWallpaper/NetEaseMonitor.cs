@@ -15,7 +15,7 @@ internal sealed class NetEaseMonitor
     internal event Action PageChanged;
     private IntPtr source;
     private int generation;
-    private bool busy, opened, allowOpen;
+    private bool busy, opened, allowOpen, pendingLyricScroll;
     private long next, completed, nextHint;
     private NetEasePage page;
 
@@ -27,6 +27,7 @@ internal sealed class NetEaseMonitor
     {
         lock (gate)
         {
+            pendingLyricScroll = false;
             source = IntPtr.Zero; generation++; page = null; opened = false; allowOpen = false; next = nextHint = 0;
         }
     }
@@ -59,6 +60,16 @@ internal sealed class NetEaseMonitor
             if (source != window || source == IntPtr.Zero || busy || now < nextHint) return;
             nextHint = now + 450;
             StartScan(window, 45);
+        }
+    }
+
+    internal void LyricScrollHint(IntPtr window)
+    {
+        lock (gate)
+        {
+            if (source == IntPtr.Zero || window != source) return;
+            if (busy) pendingLyricScroll = true;
+            else StartScan(window, 180);
         }
     }
 
@@ -115,7 +126,18 @@ internal sealed class NetEaseMonitor
                 }
             }
             catch (Exception) { /* Inaccessible or disappearing pages expire at their original deadline. */ }
-            finally { lock (gate) busy = false; }
+            finally
+            {
+                lock (gate)
+                {
+                    busy = false;
+                    if (pendingLyricScroll)
+                    {
+                        pendingLyricScroll = false;
+                        StartScan(source, 180);
+                    }
+                }
+            }
         });
     }
 }

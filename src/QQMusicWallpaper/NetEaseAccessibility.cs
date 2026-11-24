@@ -8,7 +8,7 @@ using System.Runtime.InteropServices;
 
 namespace QQMusicWallpaper;
 
-internal enum NetEaseControl { None, OpenLyrics, Lyrics, Previous, Play, Next, Progress, Order, Volume, Playlist, QueuePanel, QueueScroll, Quality, More, QualityPanel, Comments, CommentsArea }
+internal enum NetEaseControl { None, OpenLyrics, Lyrics, Previous, Play, Next, Progress, Order, Volume, Playlist, QueuePanel, QueueScroll, Quality, More, QualityPanel, Comments, CommentsArea, LyricTime }
 
 internal sealed class NetEaseChoice
 {
@@ -29,6 +29,8 @@ internal sealed class NetEasePage
     internal bool? Playing;
     internal string OrderMode;
     internal double? PositionFraction;
+    internal uint LyricTimeId;
+    internal int LyricTimeSeconds;
     internal readonly List<NetEaseChoice> QueueRows = new List<NetEaseChoice>();
     internal readonly List<NetEaseChoice> QualityOptions = new List<NetEaseChoice>();
     internal NetEaseChoice ChoiceAt(NetEaseControl panel, Point point, Rectangle work)
@@ -50,6 +52,16 @@ internal sealed class NetEasePage
     {
         var visible = Rectangle.Intersect(viewport, lyrics);
         return visible.Width > 0 && visible.Height > 0 && (long)visible.Height * 4 >= Math.Min(lyrics.Height, viewport.Height);
+    }
+
+    internal bool MatchesLyricTime(NetEasePage previous, Point point, Rectangle work)
+    {
+        return previous != null && previous.IsLyrics && IsLyrics && !Minimized && !previous.Minimized &&
+            Window == previous.Window && Widget == previous.Widget && ProcessId == previous.ProcessId &&
+            SourceBounds == previous.SourceBounds && LyricTimeId != 0 && LyricTimeId == previous.LyricTimeId &&
+            LyricTimeSeconds == previous.LyricTimeSeconds && !Controls.ContainsKey(NetEaseControl.QueuePanel) &&
+            !Controls.ContainsKey(NetEaseControl.QualityPanel) && Controls.TryGetValue(NetEaseControl.LyricTime, out var live) &&
+            previous.Controls.TryGetValue(NetEaseControl.LyricTime, out var old) && old == live && Project(live, work).Contains(point);
     }
 
     internal Rectangle Project(NetEaseControl control, Rectangle work)
@@ -119,6 +131,17 @@ internal static class NetEaseAccessibility
         if (requiredPanel == NetEaseControl.None && (page.Controls.ContainsKey(NetEaseControl.QueuePanel) ||
             page.Controls.ContainsKey(NetEaseControl.QualityPanel))) return false;
         target.accDoDefaultAction(0);
+        return true;
+    }
+
+    internal static bool PlayFromLyricTime(NetEasePage previous, Point point, Rectangle work, Func<bool> current)
+    {
+        if (!current()) return false;
+        var scan = new Scan();
+        var live = scan.Run(previous.Window);
+        if (live == null || !live.MatchesLyricTime(previous, point, work) ||
+            !scan.Actions.TryGetValue(NetEaseControl.LyricTime, out var button) || !current()) return false;
+        button.accDoDefaultAction(0);
         return true;
     }
 
@@ -298,6 +321,8 @@ internal static class NetEaseAccessibility
                 bar |= id == "page_pc_mini_bar";
                 if (song && id == "mod_pc_lyric_record" && test == "tid_lyricdisplay_list")
                 { Add(NetEaseControl.Lyrics, node); return; }
+                if (song && !bar && aria == "play" && values[3] == "img")
+                    ReadLyricTime(node);
                 if (bar)
                 {
                     NetEaseControl control = NetEaseControl.None;
@@ -341,6 +366,33 @@ internal static class NetEaseAccessibility
                 try { Visit(node.get_accChild(index) as IAccessible, depth + 1, song, bar, order); }
                 catch (COMException) { }
                 catch (ArgumentException) { }
+            }
+        }
+
+        private static uint DomId(IAccessible node)
+        {
+            var dom = node == null ? null : Dom(node);
+            return dom != null && dom.NodeInfo(out _, out _, out _, out _, out uint id, out _) == 0 ? id : 0;
+        }
+
+        private void ReadLyricTime(IAccessible glyph)
+        {
+            if (!Actions.TryGetValue(NetEaseControl.Lyrics, out var list) ||
+                !(glyph.accParent is IAccessible button) || button.accChildCount != 2 ||
+                button.get_accDefaultAction(0) != "click" || !(button.accParent is IAccessible group)) return;
+            uint groupId = DomId(group);
+            var listParent = list.accParent as IAccessible;
+            if (groupId == 0 || (groupId != DomId(listParent) && groupId != DomId(listParent?.accParent as IAccessible))) return;
+            for (int i = 1; i <= 2; i++)
+            {
+                if (!(button.get_accChild(i) is IAccessible label) || Convert.ToInt32(label.get_accRole(0)) != 41 ||
+                    !DesktopInputPolicy.TryParseTimestamp(label.get_accName(0), out int seconds)) continue;
+                uint id = DomId(button);
+                if (id == 0) return;
+                Add(NetEaseControl.LyricTime, button);
+                page.LyricTimeId = id;
+                page.LyricTimeSeconds = seconds;
+                return;
             }
         }
 

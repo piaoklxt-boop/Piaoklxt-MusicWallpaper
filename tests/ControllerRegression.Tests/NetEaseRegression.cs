@@ -75,6 +75,31 @@ internal static class NetEaseRegression
             Program.SetField(controller, "nativeCommentsDeadline", DateTime.UtcNow.AddSeconds(-1));
             Require(!(bool)Program.Invoke(controller, "WaitingForNativeComments", source, old));
         });
+        run("NetEase lyric time action rejects a changed timestamp, control or popup", () =>
+        {
+            var area = new Rectangle(0, 0, 900, 600);
+            NetEasePage Page()
+            {
+                var p = new NetEasePage { Window = new IntPtr(5), Widget = new IntPtr(8), ProcessId = 12,
+                    SourceBounds = area, HasSongPage = true, LyricTimeId = 23, LyricTimeSeconds = 120 };
+                p.Controls[NetEaseControl.Lyrics] = new Rectangle(30, 50, 420, 300);
+                p.Controls[NetEaseControl.LyricTime] = new Rectangle(420, 130, 62, 20);
+                return p;
+            }
+            var previous = Page();
+            var live = Page();
+            var point = new Point(445, 141);
+            Require(live.MatchesLyricTime(previous, point, area));
+            Require(!live.MatchesLyricTime(previous, new Point(100, 141), area));
+            live.LyricTimeSeconds++;
+            Require(!live.MatchesLyricTime(previous, point, area));
+            live = Page(); live.LyricTimeId++;
+            Require(!live.MatchesLyricTime(previous, point, area));
+            live = Page(); live.Controls[NetEaseControl.QualityPanel] = area;
+            Require(!live.MatchesLyricTime(previous, point, area));
+            live = Page(); live.Controls[NetEaseControl.LyricTime] = new Rectangle(421, 130, 62, 20);
+            Require(!live.MatchesLyricTime(previous, point, area));
+        });
         run("NetEase order picker only requests supported native modes", () =>
         {
             foreach (string mode in new[] { "列表循环", "单曲循环", "随机播放", "顺序播放" })
@@ -93,6 +118,26 @@ internal static class NetEaseRegression
             Require(!Click(1, 7, 1, 30) && !Click(1, 8, 2, 30) && Click(1, 8, 3, 30));
             Require(!Click(1, 8, 4, 30) && !Click(1, 8, 6, 30) && !Click(2, 8, 7, 30));
             Require(!Click(2, 8, 8, 300) && Click(2, 8, 9, 300));
+        });
+        run("NetEase scroll schedules a trailing read while the original scan is busy", () =>
+        {
+            using var entered = new ManualResetEvent(false);
+            using var release = new ManualResetEvent(false);
+            using var trailing = new ManualResetEvent(false);
+            int count = 0;
+            var monitor = new NetEaseMonitor(hwnd =>
+            {
+                if (Interlocked.Increment(ref count) == 1) { entered.Set(); release.WaitOne(2000); }
+                else trailing.Set();
+                return new NetEasePage { Window = hwnd };
+            }, (h, action, current) => false);
+            var source = new IntPtr(99);
+            monitor.Request(source, false);
+            Require(entered.WaitOne(2000));
+            for (int i = 0; i < 8; i++) monitor.LyricScrollHint(source);
+            release.Set();
+            Require(trailing.WaitOne(2000) && count == 2);
+            monitor.Reset();
         });
         run("NetEase accepts exactly one live row inside its clipped panel", () =>
         {
@@ -212,6 +257,68 @@ internal static class NetEaseRegression
         return 12;
     }
 
+    private static int LyricTimeCheck(NetEasePage page, int duration)
+    {
+        if (!page.Playing.HasValue || !page.PositionFraction.HasValue || duration <= 0 || !page.IsLyrics) return 4;
+        double originalPosition = page.PositionFraction.Value;
+        bool originalPlaying = page.Playing.Value;
+        var work = Screen.PrimaryScreen.WorkingArea;
+        var list = page.Project(NetEaseControl.Lyrics, work);
+        var ctl = ControllerFor(page);
+        short delta = originalPosition < .25 ? (short)-120 : (short)120;
+        NetEasePage selected = null;
+        bool landed = false, restored = false;
+        void RevealTransport()
+        {
+            var play = page.Project(NetEaseControl.Play, work);
+            if (!play.IsEmpty) NetEaseInput.Post(page, Center(play), work, 0x0200, IntPtr.Zero);
+            Thread.Sleep(150);
+        }
+        try
+        {
+            for (int attempt = 0; attempt < 5; attempt++)
+            {
+                if (!(bool)Program.Invoke(ctl, "RouteNetEase", 0x020Au, Center(list), work, delta)) break;
+                Thread.Sleep(160);
+                var candidate = NetEaseAccessibility.Read(page.Window);
+                if (candidate != null && candidate.Controls.ContainsKey(NetEaseControl.LyricTime) &&
+                    Math.Abs(candidate.LyricTimeSeconds - duration * originalPosition) > 3)
+                { selected = candidate; break; }
+            }
+            if (selected == null) return 5;
+            Thread.Sleep(250);
+            selected = NetEaseAccessibility.Read(page.Window);
+            if (selected == null || !selected.Controls.ContainsKey(NetEaseControl.LyricTime)) return 5;
+            int seconds = selected.LyricTimeSeconds;
+            var pos = Center(selected.Project(NetEaseControl.LyricTime, work));
+            if (!(bool)Program.Invoke(ControllerFor(selected), "RouteNetEase", 0x0201u, pos, work, (short)0)) return 6;
+            Thread.Sleep(550);
+            RevealTransport();
+            var after = NetEaseAccessibility.Read(page.Window);
+            landed = after?.Playing == true && after.PositionFraction.HasValue &&
+                Math.Abs(after.PositionFraction.Value * duration - seconds) < 1.8;
+            Console.WriteLine("Native lyric button seconds={0}, observed seconds={1:F1}, playing={2}", seconds,
+                after?.PositionFraction * duration, after?.Playing);
+        }
+        finally
+        {
+            RevealTransport();
+            var live = NetEaseAccessibility.Read(page.Window);
+            if (live?.Playing.HasValue == true && live.Playing.Value != originalPlaying)
+                NetEaseAccessibility.Invoke(page.Window, NetEaseControl.Play, () => PlayerWindows.IsNetEase(page.Window, page.ProcessId));
+            live = NetEaseAccessibility.Read(page.Window);
+            if (NetEaseInput.Seek(live, originalPosition, () => PlayerWindows.IsNetEase(page.Window, page.ProcessId)))
+            {
+                Thread.Sleep(220);
+                var end = NetEaseAccessibility.Read(page.Window);
+                restored = end?.Playing == originalPlaying && end.PositionFraction.HasValue &&
+                    Math.Abs(end.PositionFraction.Value - originalPosition) < .02;
+            }
+            Console.WriteLine("Original playback and position restored=" + restored);
+        }
+        return landed && restored ? 0 : 7;
+    }
+
     private static int OrderPickerCheck(NetEasePage page, string requested)
     {
         if (!page.Controls.ContainsKey(NetEaseControl.Order) || !NetEaseAccessibility.IsStandardOrder(requested)) return 4;
@@ -295,6 +402,8 @@ internal static class NetEaseRegression
             page.ButtonFill.IsEmpty ? "unavailable" : page.ButtonFill.ToArgb().ToString("X8"), watch.ElapsedMilliseconds);
         if (page.QueueRows.Count > 0) Console.WriteLine("Queue rows={0} verified backdrop={1}", page.QueueRows.Count, page.QueueHasBackdrop);
         Console.WriteLine("ButtonPlaying={0} Order={1} Position={2}", page.Playing, page.OrderMode, page.PositionFraction);
+        if (args.Length == 3 && args[1] == "lyric-time-check" && int.TryParse(args[2], out int duration))
+            return LyricTimeCheck(page, duration);
         if (args.Length == 3 && args[1] == "order-picker") return OrderPickerCheck(page, args[2]);
         if (args.Length == 3 && args[1] == "queue-play")
         {
