@@ -33,6 +33,7 @@ internal static class Program
         filter = args.Length > 0 ? args[0] : null;
         NetEaseRegression.Register(Run);
         Run("NetEase stationary drag rechecks the native rail before its single click", NetEaseStationaryDrag);
+        Run("NetEase remembers the native page only for the same returning window", NetEaseHiddenSource);
         typeof(AppPaths).GetField("LogPath", BindingFlags.Static | BindingFlags.Public)
             .SetValue(null, Path.Combine(AppDomain.CurrentDomain.BaseDirectory, "controller-regression.log"));
         Run("comment invocation uses the active launcher from duplicate player bars",
@@ -870,6 +871,36 @@ internal static class Program
             failed++;
             Console.WriteLine("FAIL " + name + ": " + (error.InnerException ?? error).Message);
         }
+    }
+
+    private static void NetEaseHiddenSource()
+    {
+        using var first = new TestSourceWindow();
+        using var second = new TestSourceWindow();
+        using var expanded = new ManualResetEvent(false);
+        int opens = 0;
+        var monitor = new NetEaseMonitor(hwnd =>
+        {
+            Native.GetWindowThreadProcessId(hwnd, out uint pid);
+            var page = new NetEasePage { Window = hwnd, ProcessId = pid };
+            page.Controls.Add(NetEaseControl.OpenLyrics, new Rectangle(1, 1, 10, 10));
+            page.Controls.Add(NetEaseControl.Play, new Rectangle(15, 1, 10, 10));
+            return page;
+        }, (h, c, current) => { if (!current()) return false; Interlocked.Increment(ref opens); expanded.Set(); return true; });
+        try
+        {
+            monitor.KeepOriginalPage(first.Handle);
+            monitor.Request(IntPtr.Zero, true);
+            Assert(monitor.Latest(first.Handle) == null, "A hidden window kept an interactive snapshot.");
+            monitor.Request(IntPtr.Zero, true);
+            monitor.Request(first.Handle, true);
+            Assert(SpinWait.SpinUntil(() => monitor.Latest(first.Handle) != null, 2000) && !expanded.WaitOne(150),
+                "Returning the same native window unexpectedly expanded lyrics.");
+            monitor.Request(IntPtr.Zero, true);
+            monitor.Request(second.Handle, true);
+            Assert(expanded.WaitOne(2000) && opens == 1, "A different source window did not perform its first expansion.");
+        }
+        finally { monitor.Reset(); }
     }
 
     private static void NetEaseStationaryDrag()

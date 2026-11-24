@@ -6,5 +6,5 @@ using System.Runtime.CompilerServices;
 [assembly: AssemblyCompany("Piaoklxt")]
 [assembly: AssemblyProduct("Piaoklxt-MusicWallpaper")]
 [assembly: AssemblyCopyright("Copyright © 2026 Piaoklxt")]
-[assembly: AssemblyVersion("1.6.14.0")]
-[assembly: AssemblyFileVersion("1.6.14.0")]
+[assembly: AssemblyVersion("1.6.15.0")]
+[assembly: AssemblyFileVersion("1.6.15.0")]

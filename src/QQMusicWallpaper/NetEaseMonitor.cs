@@ -14,7 +14,8 @@ internal sealed class NetEaseMonitor
     private readonly Func<IntPtr, NetEasePage> read;
     private readonly Func<IntPtr, NetEaseControl, Func<bool>, bool> invoke;
     internal event Action PageChanged;
-    private IntPtr source;
+    private IntPtr source, hiddenWindow;
+    private uint sourcePid, hiddenPid;
     private int generation;
     private bool busy, opened, allowOpen, pendingToolbar;
     private int pendingInputDelay;
@@ -30,6 +31,7 @@ internal sealed class NetEaseMonitor
         lock (gate)
         {
             pendingInputDelay = 0; pendingToolbar = false;
+            hiddenWindow = IntPtr.Zero; hiddenPid = sourcePid = 0;
             source = IntPtr.Zero; generation++; page = null; opened = false; allowOpen = false; next = nextHint = nextToolbarHint = 0;
         }
     }
@@ -42,6 +44,7 @@ internal sealed class NetEaseMonitor
         {
             Reset();
             source = window;
+            Native.GetWindowThreadProcessId(window, out sourcePid);
             opened = true;
         }
     }
@@ -58,10 +61,30 @@ internal sealed class NetEaseMonitor
     {
         lock (gate)
         {
-            if (source != window) { Reset(); source = window; }
+            if (source != window) SwitchSource(window);
             allowOpen = autoOpen;
             if (window != IntPtr.Zero && clock.ElapsedMilliseconds >= next) StartScan(window, 0);
         }
+    }
+
+    private void SwitchSource(IntPtr window)
+    {
+        // A tray-hidden window disappears from visible-window discovery. Drop all
+        // cached controls, but remember that this exact player already opened its song.
+        IntPtr previous = source;
+        uint previousPid = sourcePid;
+        bool remember = window == IntPtr.Zero && opened && OwnsWindow(previous, previousPid);
+        uint resumePid = window != IntPtr.Zero && window == hiddenWindow && OwnsWindow(window, hiddenPid) ? hiddenPid : 0;
+        Reset();
+        source = window;
+        opened = resumePid != 0;
+        sourcePid = resumePid;
+        if (remember) { hiddenWindow = previous; hiddenPid = previousPid; }
+    }
+
+    private static bool OwnsWindow(IntPtr window, uint pid)
+    {
+        return pid != 0 && Native.GetWindowThreadProcessId(window, out uint owner) != 0 && owner == pid;
     }
 
     // A pointer entering the parked player may reveal its toolbar. Coalesce
@@ -166,6 +189,7 @@ internal sealed class NetEaseMonitor
                     if (delay == 0 && completed - started < 350 && CanSlowRefresh(page, result))
                         next = started + 2100;
                     page = result;
+                    sourcePid = result.ProcessId;
                     if (result.HasSongPage) opened = true;
                     expand = !opened && allowOpen && result.Controls.ContainsKey(NetEaseControl.OpenLyrics) &&
                         result.Controls.ContainsKey(NetEaseControl.Play);
