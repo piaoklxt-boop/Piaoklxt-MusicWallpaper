@@ -10,6 +10,9 @@ internal sealed class VolumeOverlayForm : Form
 	private readonly Timer hideTimer;
 	private float level = 1f;
 	private bool dragging;
+	private string sourceName;
+
+	internal bool IsNetEaseVolume => sourceName != null;
 
 	public event Action<float> VolumeRequested;
 
@@ -43,6 +46,13 @@ internal sealed class VolumeOverlayForm : Form
 
 	public void ShowLevel(Rectangle anchor, float value)
 	{
+		ShowSourceLevel(anchor, value, null);
+	}
+
+	public void ShowSourceLevel(Rectangle anchor, float value, string source)
+	{
+		sourceName = source;
+		AccessibleName = source == null ? "音量" : source + "音量";
 		level = Clamp(value);
 		Rectangle work = Screen.FromPoint(anchor.IsEmpty ? Cursor.Position :
 			new Point(anchor.Left + anchor.Width / 2, anchor.Top)).WorkingArea;
@@ -62,6 +72,9 @@ internal sealed class VolumeOverlayForm : Form
 	{
 		base.OnPaint(e);
 		e.Graphics.SmoothingMode = SmoothingMode.AntiAlias;
+		if (!string.IsNullOrEmpty(sourceName))
+			TextRenderer.DrawText(e.Graphics, sourceName, Font, new Rectangle(0, 0, Width, 20),
+				ForeColor, TextFormatFlags.HorizontalCenter | TextFormatFlags.VerticalCenter);
 		using (var track = new SolidBrush(Color.FromArgb(220, 220, 224)))
 			FillRounded(e.Graphics, track, new Rectangle(27, 20, 12, 122), 6);
 		int fill = (int)Math.Round(122 * level);

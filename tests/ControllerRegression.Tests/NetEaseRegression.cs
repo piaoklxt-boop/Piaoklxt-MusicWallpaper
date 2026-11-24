@@ -724,6 +724,63 @@ internal static class NetEaseRegression
         return committed && restored ? 0 : 7;
     }
 
+    private static int NativeVolumeCheck(NetEasePage page)
+    {
+        var work = Screen.PrimaryScreen.WorkingArea;
+        var anchor = page.Project(NetEaseControl.Volume, work);
+        Func<bool> current = () => PlayerWindows.IsNetEase(page.Window, page.ProcessId);
+        if (anchor.IsEmpty || !page.IsLyrics || NetEaseAccessibility.ApplyVolume(page, current, null, out float start) !=
+            DirectActionResult.Delivered || !AudioSessionVolume.TryGet(page.ProcessId, out float mixer)) return 4;
+        var ctl = ControllerFor(page);
+        const System.Reflection.BindingFlags instance = System.Reflection.BindingFlags.Instance | System.Reflection.BindingFlags.NonPublic;
+        var dispatcher = typeof(WallpaperContext).GetNestedType("HiddenWindow", System.Reflection.BindingFlags.NonPublic);
+        using (var form = (Form)Activator.CreateInstance(dispatcher, new object[] { (Action)(() => { }) }))
+        using (var overlay = new VolumeOverlayForm())
+        {
+            var handle = form.Handle;
+            Program.SetField(ctl, "window", form);
+            Program.SetField(ctl, "volumeOverlay", overlay);
+            var callback = typeof(WallpaperContext).GetMethod("OnVolumeRequested", instance);
+            overlay.VolumeRequested += (Action<float>)Delegate.CreateDelegate(typeof(Action<float>), ctl, callback);
+            bool idle() => !(bool)typeof(WallpaperContext).GetField("volumeBusy", instance).GetValue(ctl);
+            bool wait(Func<bool> condition)
+            {
+                var elapsed = Stopwatch.StartNew();
+                do { Application.DoEvents(); if (condition()) return true; Thread.Sleep(12); }
+                while (elapsed.ElapsedMilliseconds < 12000);
+                return false;
+            }
+            void check(float expected)
+            {
+                if (!wait(() => idle() && overlay.Visible && overlay.AccessibleName == "网易云音量") ||
+                    NetEaseAccessibility.ApplyVolume(page, current, null, out float read) != DirectActionResult.Delivered ||
+                    Math.Abs(read - expected) > .005f || !AudioSessionVolume.TryGet(page.ProcessId, out float now) ||
+                    Math.Abs(now - mixer) > .001f) throw new InvalidOperationException("Unexpected native or Windows volume at " + expected);
+            }
+            try
+            {
+                if (!(bool)Program.Invoke(ctl, "RouteNetEase", 0x0201u, Center(anchor), work, (short)0)) return 5;
+                check(start);
+                short wheel = start <= .75f ? (short)120 : (short)-120;
+                if (!(bool)Program.Invoke(ctl, "RouteNetEase", 0x020Au, Center(anchor), work, wheel)) return 6;
+                check(start + wheel / 120f * .05f);
+                var pointer = typeof(VolumeOverlayForm).GetMethod("SetFromPointer", instance);
+                foreach (int y in new[] { 95, 62, 59 }) pointer.Invoke(overlay, new object[] { y });
+                check(.68f);
+                Console.WriteLine("Desktop native volume: start={0} wheel={1} drag=0.68 Windows={2}", start, start + wheel / 120f * .05f, mixer);
+            }
+            finally
+            {
+                Program.Invoke(ctl, "ResetNetEaseVolume");
+                if (!wait(idle) || NetEaseAccessibility.ApplyVolume(page, current, _ => start, out float back) !=
+                    DirectActionResult.Delivered || Math.Abs(back - start) > .005f)
+                    throw new InvalidOperationException("Could not restore original volume.");
+                Console.WriteLine("Restored native volume=" + start);
+            }
+        }
+        return 0;
+    }
+
     internal static int Probe(string[] args)
     {
         var source = PlayerWindows.NetEaseMain();
@@ -794,6 +851,7 @@ internal static class NetEaseRegression
             }
             return 5;
         }
+        if (args.Length == 2 && args[1] == "native-volume-check") return NativeVolumeCheck(page);
         if (args.Length > 1 && args[1] == "volume-check")
         {
             if (!AudioSessionVolume.TryGet(page.ProcessId, out float original)) return 4;

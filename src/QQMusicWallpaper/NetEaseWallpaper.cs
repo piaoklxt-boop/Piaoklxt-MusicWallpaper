@@ -137,6 +137,7 @@ internal sealed partial class WallpaperContext
 
     private void ClearPlayerControls()
     {
+        ResetNetEaseVolume();
         Rectangle[] empty = new Rectangle[0];
         qqInteractiveAreas = volumeControlAreas = playbackModeControlAreas = commentControlAreas = empty;
         lyricTranslationControlAreas = accompanimentControlAreas = playerStyleControlAreas = empty;
@@ -496,15 +497,4 @@ internal sealed partial class WallpaperContext
         });
     }
 
-    private void QueueNetEaseVolume(NetEasePage page, Rectangle work, short wheel)
-    {
-        window.BeginInvoke((Action)delegate
-        {
-            if (!NetEaseCurrent(page)) return;
-            float level;
-            bool found = wheel == 0 ? AudioSessionVolume.TryGet(page.ProcessId, out level)
-                : AudioSessionVolume.TryAdjust(page.ProcessId, wheel / 120f * .05f, out level);
-            if (found) volumeOverlay.ShowLevel(page.Project(NetEaseControl.Volume, work), level);
-        });
-    }
 }

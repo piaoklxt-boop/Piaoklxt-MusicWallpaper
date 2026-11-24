@@ -138,6 +138,75 @@ internal static class NetEaseAccessibility
     internal static NetEasePage Read(IntPtr window)
     { return new Scan().Run(window); }
 
+    internal static DirectActionResult ApplyVolume(NetEasePage origin, Func<bool> current, Func<float, float> change, out float level)
+    {
+        level = 0;
+        bool attempted = false, focused = false, revealed = false, confirmed = false;
+        try
+        {
+            for (int pass = 0; pass < 5; pass++)
+            {
+                if (pass != 0) System.Threading.Thread.Sleep(100);
+                if (!current()) return DirectActionResult.Rejected;
+                confirmed = false;
+                var scan = new Scan(true);
+                var page = scan.Run(origin.Window);
+                if (!current()) return DirectActionResult.Rejected;
+                if (page == null) continue;
+                if (page.Window != origin.Window || page.Widget != origin.Widget || page.ProcessId != origin.ProcessId ||
+                    page.SourceBounds != origin.SourceBounds || page.Minimized || page.HasPopup) return DirectActionResult.Rejected;
+                if (!page.IsLyrics)
+                {
+                    if (page.Controls.ContainsKey(NetEaseControl.OpenLyrics) || page.Controls.ContainsKey(NetEaseControl.CommentsArea))
+                        return DirectActionResult.Rejected;
+                    continue;
+                }
+                if (scan.AmbiguousVolume) return DirectActionResult.Rejected;
+                confirmed = page.Controls.ContainsKey(NetEaseControl.Volume);
+                var slider = scan.VolumeSlider;
+                if (slider != null && TryReadVolume(slider, out level))
+                {
+                    if (change == null) return DirectActionResult.Delivered;
+                    float target = Math.Max(0f, Math.Min(1f, change(level)));
+                    target = (float)Math.Round(target, 2, MidpointRounding.AwayFromZero);
+                    if (float.IsNaN(target) || !current()) return DirectActionResult.Rejected;
+                    if (Math.Abs(target - level) < .005f) return DirectActionResult.Delivered;
+                    attempted = true;
+                    slider.set_accValue(0, target.ToString("0.00", CultureInfo.InvariantCulture));
+                    for (int i = 0; i < 3; i++)
+                    {
+                        if (TryReadVolume(slider, out level) && Math.Abs(target - level) < .005f)
+                            return DirectActionResult.Delivered;
+                        System.Threading.Thread.Sleep(35);
+                    }
+                    return DirectActionResult.Uncertain;
+                }
+                if (!focused && scan.Actions.TryGetValue(NetEaseControl.Volume, out var button))
+                {
+                    // Focus reveals the native slider. The button's default action toggles mute.
+                    button.accSelect(1, 0);
+                    focused = true;
+                }
+                else if (!focused && !revealed && origin.Controls.TryGetValue(NetEaseControl.Volume, out var anchor))
+                {
+                    var center = new Point(anchor.Left + anchor.Width / 2, anchor.Top + anchor.Height / 2);
+                    NetEaseInput.Post(page, center, origin.SourceBounds, 0x0200, IntPtr.Zero);
+                    revealed = true;
+                }
+            }
+        }
+        catch (COMException) { }
+        catch (ArgumentException) { }
+        if (attempted) return DirectActionResult.Uncertain;
+        return confirmed && current() ? DirectActionResult.Unsupported : DirectActionResult.Rejected;
+    }
+
+    private static bool TryReadVolume(IAccessible slider, out float level)
+    {
+        return float.TryParse(slider.get_accValue(0), NumberStyles.Float, CultureInfo.InvariantCulture, out level) &&
+            level >= 0 && level <= 1;
+    }
+
     internal static bool Invoke(IntPtr window, NetEaseControl control, Func<bool> current)
     {
         return Invoke(window, control, current, NetEaseControl.None);
@@ -250,6 +319,13 @@ internal static class NetEaseAccessibility
 
     private sealed class Scan
     {
+        private readonly bool volumeRequested;
+        private int volumeCandidates;
+        private IAccessible volumeSlider;
+        internal bool AmbiguousVolume => volumeCandidates > 1;
+        internal IAccessible VolumeSlider => volumeCandidates == 1 ? volumeSlider : null;
+        internal Scan() { }
+        internal Scan(bool volumeRequested) { this.volumeRequested = volumeRequested; }
         private readonly NetEasePage page = new NetEasePage();
         internal readonly Dictionary<NetEaseControl, IAccessible> Actions = new Dictionary<NetEaseControl, IAccessible>();
         private readonly HashSet<NetEaseControl> duplicates = new HashSet<NetEaseControl>();
@@ -310,6 +386,11 @@ internal static class NetEaseAccessibility
                     test == "tid_vinyl_unfold_btn" && node.get_accDefaultAction(0) == "press") && HasVinylContainer(node))
                 {
                     Add(test == "tid_vinyl_unfold_btn" ? NetEaseControl.CollapseLyrics : NetEaseControl.Style, node);
+                    return;
+                }
+                if (aria == "音量调节")
+                {
+                    if (volumeRequested) ReadVolume(node, 0);
                     return;
                 }
                 if (id == "page_pc_songplay_style_card_choose")
@@ -412,6 +493,30 @@ internal static class NetEaseAccessibility
                 catch (COMException) { }
                 catch (ArgumentException) { }
             }
+        }
+
+        private void ReadVolume(IAccessible node, int depth)
+        {
+            if (node == null || depth > 5 || expired) return;
+            if (++visited > 2600 || watch.ElapsedMilliseconds > 1800) { expired = true; return; }
+            if (Convert.ToInt32(node.get_accRole(0)) == 51)
+            {
+                var dom = Dom(node);
+                if (dom == null || dom.NodeInfo(out string tag, out _, out _, out _, out _, out _) != 0 || tag != "input") return;
+                string[] keys = { "type", "min", "max", "step", "aria-orientation" };
+                var values = new string[keys.Length];
+                if (dom.NamedAttributes((ushort)keys.Length, keys, new short[keys.Length], values) != 0 ||
+                    values[0] != "range" || values[1] != "0" || values[2] != "1" || values[3] != "0.01" || values[4] != "vertical") return;
+                node.accLocation(out int x, out int y, out int w, out int h, 0);
+                if (w <= 0 || h <= 0 || !page.SourceBounds.IntersectsWith(new Rectangle(x, y, w, h)) ||
+                    (Convert.ToInt32(node.get_accState(0)) & 0x8041) != 0) return;
+                volumeCandidates++;
+                volumeSlider = node;
+                return;
+            }
+            int count = node.accChildCount;
+            for (int i = 1; i <= count && !expired; i++)
+                ReadVolume(node.get_accChild(i) as IAccessible, depth + 1);
         }
 
         private static uint DomId(IAccessible node)

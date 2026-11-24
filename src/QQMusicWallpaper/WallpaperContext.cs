@@ -372,12 +372,7 @@ internal sealed partial class WallpaperContext : ApplicationContext
         netEaseEvents = new NetEasePageEvents(netEase.StructureHint);
         netEase.PageChanged += OnNetEasePageChanged;
 		volumeOverlay = new VolumeOverlayForm();
-		volumeOverlay.VolumeRequested += delegate(float level)
-		{
-			Native.GetWindowThreadProcessId(qqWindow, out var processId);
-			float applied;
-			if (processId != 0) AudioSessionVolume.TrySet(processId, level, out applied);
-		};
+		volumeOverlay.VolumeRequested += OnVolumeRequested;
 		playbackModeOverlay = new PlaybackModeOverlayForm();
 		playbackModeOverlay.ModeRequested += QueueSetPlaybackMode;
 		progressPreview = new ProgressPreviewForm();
@@ -1132,6 +1127,7 @@ internal sealed partial class WallpaperContext : ApplicationContext
 
 	private void DisableWallpaper(bool showQQ)
 	{
+        ResetNetEaseVolume();
 		ResetPointerInteraction();
 		if (themeContext != null)
 		{
