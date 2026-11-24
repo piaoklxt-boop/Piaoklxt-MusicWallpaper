@@ -267,6 +267,35 @@ internal static class NetEaseRegression
             current.Widget = new IntPtr(24);
             Require(!NetEaseMonitor.CanSlowRefresh(previous, current));
         });
+        run("NetEase keeps capture through one incomplete page but releases a settled ordinary view", () =>
+        {
+            var window = new IntPtr(40);
+            int reads = 0, changes = 0;
+            var monitor = new NetEaseMonitor(hwnd =>
+            {
+                int n = Interlocked.Increment(ref reads);
+                var result = new NetEasePage { Window = hwnd };
+                if (n == 1 || n == 3)
+                {
+                    result.HasSongPage = true;
+                    result.Controls.Add(NetEaseControl.Lyrics, new Rectangle(1, 1, 10, 10));
+                }
+                return result;
+            }, (h, c, f) => false);
+            monitor.PageChanged += () => Interlocked.Increment(ref changes);
+            try
+            {
+                monitor.Request(window, false);
+                Require(SpinWait.SpinUntil(() => Thread.VolatileRead(ref changes) == 1, 2000));
+                monitor.LyricScrollHint(window);
+                Require(SpinWait.SpinUntil(() => Thread.VolatileRead(ref reads) == 3, 2000));
+                Require(monitor.Latest(window)?.IsLyrics == true && changes == 1);
+                monitor.LyricScrollHint(window);
+                Require(SpinWait.SpinUntil(() => Thread.VolatileRead(ref changes) == 2, 2000));
+                Require(reads == 5 && monitor.Latest(window)?.IsLyrics == false);
+            }
+            finally { monitor.Reset(); }
+        });
         run("NetEase single hover survives an in-flight read and a late native toolbar", () =>
         {
             using var sampling = new ManualResetEvent(false);
@@ -637,9 +666,10 @@ internal static class NetEaseRegression
         return 8;
     }
 
-    private static int DragCheck(NetEasePage page)
+    private static int DragCheck(NetEasePage page, bool hold = false)
     {
         if (page.PositionFraction == null || !page.IsLyrics || page.Minimized) return 4;
+        if (hold && page.Playing != false) return 4;
         double before = page.PositionFraction.Value;
         double goal = before > .5 ? before - .12 : before + .12;
         var controller = ControllerFor(page);
@@ -651,7 +681,17 @@ internal static class NetEaseRegression
         Program.DispatchFixturePointer(controller, 0x0200, end);
         var during = NetEaseAccessibility.Read(page.Window);
         if (!during.PositionFraction.HasValue || Math.Abs(during.PositionFraction.Value - before) > .035) return 6;
+        if (hold)
+        {
+            var monitor = new NetEaseMonitor();
+            Program.SetField(controller, "netEase", monitor);
+            for (int i = 0; i < 9; i++) { monitor.Request(page.Window, false); Thread.Sleep(750); }
+            var idle = monitor.Latest(page.Window);
+            Console.WriteLine("Stationary drag: native toolbar hidden=" + (idle?.IsLyrics == true && !idle.Controls.ContainsKey(NetEaseControl.Progress)));
+            if (idle == null || !idle.IsLyrics || idle.Controls.ContainsKey(NetEaseControl.Progress)) return 8;
+        }
         Program.DispatchFixturePointer(controller, 0x0202, end, true);
+        bool committed = false, restored = false;
         try
         {
             for (int i = 0; i < 15; i++)
@@ -660,20 +700,28 @@ internal static class NetEaseRegression
                 var after = NetEaseAccessibility.Read(page.Window);
                 if (after?.PositionFraction != null && Math.Abs(after.PositionFraction.Value - goal) < .035)
                 {
-                    Console.WriteLine("Production drag kept playback position until release and committed the requested position.");
-                    return 0;
+                    committed = true;
+                    Console.WriteLine("Drag start={0:F3} moving={1:F3} target={2:F3} released={3:F3}", before, during.PositionFraction, goal, after.PositionFraction);
+                    break;
                 }
             }
-            return 7;
         }
         finally
         {
             var restore = NetEaseAccessibility.Read(page.Window);
+            if (hold && restore?.IsLyrics == true && !restore.Controls.ContainsKey(NetEaseControl.Progress))
+            {
+                NetEaseInput.Post(restore, start, work, 0x0200, IntPtr.Zero);
+                Thread.Sleep(400);
+                restore = NetEaseAccessibility.Read(page.Window);
+            }
             NetEaseInput.Seek(restore, before, () => PlayerWindows.IsNetEase(page.Window, page.ProcessId));
             Thread.Sleep(250);
             var after = NetEaseAccessibility.Read(page.Window);
-            Console.WriteLine("Original position restored=" + (after?.PositionFraction != null && Math.Abs(after.PositionFraction.Value - before) < .035));
+            restored = after?.PositionFraction != null && Math.Abs(after.PositionFraction.Value - before) < .035;
+            Console.WriteLine("Original position restored=" + restored);
         }
+        return committed && restored ? 0 : 7;
     }
 
     internal static int Probe(string[] args)
@@ -725,6 +773,7 @@ internal static class NetEaseRegression
         if (args.Length > 1 && args[1] == "quality-check") return MenuCheck(page, NetEaseControl.Quality);
         if (args.Length > 1 && args[1] == "more-check") return MenuCheck(page, NetEaseControl.More);
         if (args.Length > 1 && args[1] == "drag-check") return DragCheck(page);
+        if (args.Length > 1 && args[1] == "held-drag-check") return DragCheck(page, true);
         if (args.Length > 1 && args[1] == "seek-check")
         {
             if (!page.IsLyrics || !page.PositionFraction.HasValue || !page.Playing.HasValue) return 4;

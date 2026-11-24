@@ -12,6 +12,7 @@ internal sealed partial class WallpaperContext
 
     private readonly NetEasePageEvents netEaseEvents;
     private long lastSeekHover;
+    private NetEasePage netEaseSeekStart;
     private IntPtr lastQueueWindow;
     private uint lastQueueId;
     private long lastQueueSequence;
@@ -247,12 +248,13 @@ internal sealed partial class WallpaperContext
             hit.Inflate(0, 5);
             if (hit.Contains(point))
             {
+                netEaseSeekStart = page;
                 activeProgressTimeline = timeline;
                 pendingProgressSeekPoint = point;
                 progressSeekActive = interactionActive = true;
                 interactionTarget = page.Window;
                 interactionStarted = DateTime.UtcNow;
-                QueueShowProgressPreview(timeline, point.X);
+                QueueShowProgressPreview(ProgressPreviewForm.ThinRailPreviewBounds(timeline, work), point.X);
                 return true;
             }
         }
@@ -404,27 +406,18 @@ internal sealed partial class WallpaperContext
 
     private void QueueNetEaseSeek(Point pointer, Rectangle timeline)
     {
-        var page = netEase.Latest(qqWindow);
-        if (!NetEaseCurrent(page) || timeline.Width <= 1) return;
-        double fraction = (double)Math.Max(0, Math.Min(pointer.X - timeline.Left, timeline.Width - 1)) / (timeline.Width - 1);
+        var page = netEaseSeekStart;
+        netEaseSeekStart = null;
+        var work = Screen.PrimaryScreen.WorkingArea;
+        if (!NetEaseCurrent(page)) return;
+        int generation = playerGeneration;
         long sequence = Interlocked.Read(ref desktopClickSequence);
         ThreadPool.QueueUserWorkItem(_ =>
         {
             try
             {
-                var live = NetEaseAccessibility.Read(page.Window);
-                if (NetEaseCurrent(live) && !live.Controls.ContainsKey(NetEaseControl.Progress) &&
-                    sequence == Interlocked.Read(ref desktopClickSequence))
-                {
-                    // A long stationary drag may outlast the native toolbar.
-                    // Reveal the previously verified rail, then resolve it again.
-                    int x = Math.Max(timeline.Left, Math.Min(timeline.Right - 1, pointer.X));
-                    NetEaseInput.Post(live, new Point(x, timeline.Top), Screen.PrimaryScreen.WorkingArea, WmMouseMove, IntPtr.Zero);
-                    Thread.Sleep(100);
-                    live = NetEaseAccessibility.Read(page.Window);
-                }
-                NetEaseInput.Seek(live, fraction, () => NetEaseCurrent(live) &&
-                    sequence == Interlocked.Read(ref desktopClickSequence));
+                NetEaseInput.CommitDrag(page, timeline, work, pointer.X, NetEaseAccessibility.Read,
+                    live => generation == playerGeneration && sequence == Interlocked.Read(ref desktopClickSequence) && NetEaseCurrent(live));
             }
             catch (Exception error) { RuntimeLog.Write("NetEase seek: " + error.GetType().Name); }
         });

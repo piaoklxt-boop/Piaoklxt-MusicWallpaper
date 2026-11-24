@@ -34,6 +34,50 @@ internal static class NetEaseInput
         return true;
     }
 
+    internal static bool CommitDrag(NetEasePage start, Rectangle timeline, Rectangle work, int pointerX,
+        Func<IntPtr, NetEasePage> read, Func<NetEasePage, bool> current)
+    {
+        if (start == null || !current(start) || timeline.Width <= 1 || start.Project(NetEaseControl.Progress, work) != timeline) return false;
+        if (!start.Controls.TryGetValue(NetEaseControl.Progress, out var rail) || rail.Width < 2) return false;
+        double fraction = (double)Math.Max(0, Math.Min(timeline.Width - 1, pointerX - timeline.Left)) / (timeline.Width - 1);
+        bool revealed = false;
+        var wait = System.Diagnostics.Stopwatch.StartNew();
+        for (int attempt = 0; attempt < 5 && wait.ElapsedMilliseconds < 1200; attempt++)
+        {
+            if (attempt != 0) System.Threading.Thread.Sleep(110);
+            if (!current(start)) return false;
+            var live = read(start.Window);
+            if (live == null) continue;
+            if (!live.MatchesSeekWindow(start)) return false;
+            if (!live.IsLyrics)
+            {
+                // Chromium can briefly expose neither the lyrics nor the mini bar during
+                // the toolbar animation. Poll again without sending input to that view.
+                if (live.Controls.ContainsKey(NetEaseControl.CommentsArea) ||
+                    (!live.HasSongPage && live.Controls.ContainsKey(NetEaseControl.OpenLyrics))) return false;
+                continue;
+            }
+            if (!current(live)) return false;
+            if (live.Controls.TryGetValue(NetEaseControl.Progress, out var confirmed))
+            {
+                // Hover can expand a 3 px rail to 8 px around the same center.
+                if (confirmed.Left != rail.Left || confirmed.Width != rail.Width ||
+                    confirmed.Top + confirmed.Height / 2 != rail.Top + rail.Height / 2) return false;
+                return Seek(live, fraction, () => current(live));
+            }
+            if (revealed) continue;
+            // Use distinct points in source pixels, including on scaled displays.
+            int x = rail.Left + (int)Math.Round(fraction * (rail.Width - 1));
+            int adjacent = x < rail.Left + rail.Width / 2 ? Math.Min(x + 16, rail.Right - 1) : Math.Max(x - 16, rail.Left);
+            int y = rail.Top + rail.Height / 2;
+            if (!Post(live, new Point(adjacent, y), live.SourceBounds, 0x0200, IntPtr.Zero)) return false;
+            System.Threading.Thread.Sleep(45);
+            if (!current(live) || !Post(live, new Point(x, y), live.SourceBounds, 0x0200, IntPtr.Zero)) return false;
+            revealed = true;
+        }
+        return false;
+    }
+
     internal static bool Seek(NetEasePage live, double fraction, Func<bool> current)
     {
         if (live == null || !live.IsLyrics || live.Minimized || live.HasPopup || fraction < 0 || fraction > 1 || double.IsNaN(fraction) ||

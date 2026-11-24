@@ -58,8 +58,17 @@ internal sealed class ProgressPreviewForm : Form
 		}
 	}
 
-	// Called on the controller UI thread with the live timeline captured when
-	// this gesture began. All pointer coordinates remain physical screen pixels.
+    // Only the visual preview grows. Hit testing and the seek use the native rail.
+    internal static Rectangle ThinRailPreviewBounds(Rectangle rail, Rectangle work)
+    {
+        if (rail.IsEmpty || !work.Contains(rail)) return rail;
+        int padding = Math.Min((18 - rail.Height) / 2,
+            Math.Min(rail.Top - work.Top, work.Bottom - rail.Bottom));
+        if (padding > 0) rail.Inflate(0, padding);
+        return rail;
+    }
+
+	// Called on the controller UI thread. Coordinates remain physical screen pixels.
 	public void ShowProgress(Rectangle timeline, int pointerX)
 	{
 		if (IsDisposed) return;

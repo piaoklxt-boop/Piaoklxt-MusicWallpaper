@@ -67,6 +67,21 @@ internal static class Program
                 Check(!preview.Visible && !timer.Enabled, "hide removes the preview and stops its timer");
                 Check(Native.GetForegroundWindow() == foreground, "hide preserves the foreground window");
             }
+            var thinRail = new Rectangle(timeline.Left, timeline.Top + 7, timeline.Width, 3);
+            var frame = ProgressPreviewForm.ThinRailPreviewBounds(thinRail, Rectangle.Inflate(timeline, 0, 30));
+            Check(frame.Left == thinRail.Left && frame.Width == thinRail.Width && frame.Height == 17 &&
+                frame.Top + frame.Height / 2 == thinRail.Top + thinRail.Height / 2, "native thin rail preview keeps its center and horizontal range");
+            using (var thin = new ProgressPreviewForm(bounds => null))
+            {
+                thin.ShowProgress(frame, frame.Left + 80);
+                using (var rendered = Render(thin))
+                {
+                    var above = rendered.GetPixel(80, rendered.Height / 2 - 2);
+                    Check(above.R > 220 && above.G > 220 && above.B > 220, "thin native rail has a visible thumb extending above the track");
+                }
+            }
+            Check(ProgressPreviewForm.ThinRailPreviewBounds(thinRail, thinRail) == thinRail,
+                "thin preview stays inside the available work area");
             CheckVisualAppearance(timeline, outputDirectory);
             RecordRestorationTimings();
             Console.WriteLine("Progress preview regressions: " + passed + " passed, 0 failed.");

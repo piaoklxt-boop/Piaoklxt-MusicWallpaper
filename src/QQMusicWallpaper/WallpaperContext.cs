@@ -2972,6 +2972,7 @@ internal sealed partial class WallpaperContext : ApplicationContext
 
 	private void QueueHideProgressPreview()
 	{
+		netEaseSeekStart = null;
 		int generation = Interlocked.Increment(ref progressPreviewGeneration);
 		if (progressPreview == null || window == null) return;
 		try

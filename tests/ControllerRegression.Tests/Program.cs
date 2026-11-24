@@ -32,6 +32,7 @@ internal static class Program
         if (args.Length > 0 && args[0] == "--netease-probe") return NetEaseRegression.Probe(args);
         filter = args.Length > 0 ? args[0] : null;
         NetEaseRegression.Register(Run);
+        Run("NetEase stationary drag rechecks the native rail before its single click", NetEaseStationaryDrag);
         typeof(AppPaths).GetField("LogPath", BindingFlags.Static | BindingFlags.Public)
             .SetValue(null, Path.Combine(AppDomain.CurrentDomain.BaseDirectory, "controller-regression.log"));
         Run("comment invocation uses the active launcher from duplicate player bars",
@@ -871,11 +872,62 @@ internal static class Program
         }
     }
 
+    private static void NetEaseStationaryDrag()
+    {
+        using var source = new TestSourceWindow();
+        var bounds = source.Bounds;
+        var rail = new Rectangle(bounds.Left + 20, bounds.Top + 80, 200, 3);
+        Native.GetWindowThreadProcessId(source.Handle, out uint pid);
+        NetEasePage Snapshot(bool visible)
+        {
+            var page = new NetEasePage { Window = source.Handle, Widget = source.Handle, ProcessId = pid,
+                SourceBounds = bounds, HasSongPage = true };
+            page.Controls[NetEaseControl.Lyrics] = bounds;
+            if (visible) page.Controls[NetEaseControl.Progress] = rail;
+            return page;
+        }
+        var start = Snapshot(true);
+        var hidden = Snapshot(false);
+        var partial = Snapshot(false);
+        partial.Controls.Clear();
+        var expanded = Snapshot(true);
+        expanded.Controls[NetEaseControl.Progress] = new Rectangle(rail.Left, rail.Top - 3, rail.Width, 8);
+        int reads = 0;
+        bool accepted = NetEaseInput.CommitDrag(start, rail, bounds, rail.Right + 20,
+            h => ++reads == 1 ? hidden : reads == 2 ? partial : expanded, p => true);
+        Application.DoEvents();
+        Assert(accepted && reads == 3 && source.PointerMoves == 2 && source.Clicks.Count == 1 && source.ButtonUps == 1,
+            "Hidden rail did not receive exactly two hovers and one confirmed click pair.");
+        Assert(source.Clicks[0] == new Point(rail.Right - 1 - bounds.Left, rail.Top + 1 - bounds.Top), "Seek was not clamped to the endpoint.");
+        var moved = Snapshot(true);
+        moved.Controls[NetEaseControl.Progress] = new Rectangle(rail.X, rail.Y + 4, rail.Width, rail.Height);
+        var popup = Snapshot(true);
+        popup.Controls[NetEaseControl.QueuePanel] = bounds;
+        var other = Snapshot(true);
+        other.Widget = IntPtr.Zero;
+        var ordinary = Snapshot(false);
+        ordinary.HasSongPage = false;
+        ordinary.Controls.Clear();
+        ordinary.Controls[NetEaseControl.OpenLyrics] = bounds;
+        foreach (var stale in new[] { moved, popup, other, ordinary, null })
+        {
+            reads = 0;
+            Assert(!NetEaseInput.CommitDrag(start, rail, bounds, rail.Left, h => ++reads == 1 ? hidden : stale, p => true),
+                "Changed or unavailable source accepted a seek.");
+        }
+        reads = 0;
+        Assert(!NetEaseInput.CommitDrag(start, rail, bounds, rail.Left, h => { reads++; return hidden; }, p => reads == 0),
+            "Superseded gesture accepted a seek.");
+        Application.DoEvents();
+        Assert(source.Clicks.Count == 1 && source.ButtonUps == 1, "A stale seek delivered another click.");
+    }
+
     private sealed class TestSourceWindow : NativeWindow, IDisposable
     {
         internal int IconQueries;
         internal int PointerMoves;
         internal int DoubleClicks;
+        internal int ButtonUps;
         internal readonly List<Point> Wheels = new List<Point>();
         internal short WheelDelta;
         internal readonly List<Point> Clicks = new List<Point>();
@@ -917,6 +969,7 @@ internal static class Program
         protected override void WndProc(ref Message message)
         {
             if (message.Msg == 0x200) { PointerMoves++; message.Result = IntPtr.Zero; return; }
+            if (message.Msg == 0x202) ButtonUps++;
             if (message.Msg == 0x203) { DoubleClicks++; message.Result = IntPtr.Zero; return; }
             if (message.Msg == 0x20A)
             {

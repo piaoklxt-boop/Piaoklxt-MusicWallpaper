@@ -137,6 +137,23 @@ internal sealed class NetEaseMonitor
                 if (delay != 0) Thread.Sleep(delay);
                 lock (gate) { if (generation != epoch) return; }
                 NetEasePage result = read(window);
+                bool confirmPage;
+                lock (gate)
+                {
+                    if (epoch != generation) return;
+                    confirmPage = page?.IsLyrics == true && result != null && !result.IsLyrics &&
+                        !result.Minimized && !result.HasPopup &&
+                        !result.Controls.ContainsKey(NetEaseControl.OpenLyrics) &&
+                        !result.Controls.ContainsKey(NetEaseControl.CommentsArea);
+                }
+                if (confirmPage)
+                {
+                    // Chromium can momentarily remove the lyric list while mounting the toolbar.
+                    // Confirm an unidentifiable transition before tearing down capture.
+                    Thread.Sleep(140);
+                    lock (gate) { if (epoch != generation) return; }
+                    result = read(window);
+                }
                 bool expand, changed;
                 lock (gate)
                 {

@@ -71,6 +71,13 @@ internal sealed class NetEasePage
         return visible.Width > 0 && visible.Height > 0 && (long)visible.Height * 4 >= Math.Min(lyrics.Height, viewport.Height);
     }
 
+    internal bool MatchesSeekWindow(NetEasePage start)
+    {
+        return start != null && start.IsLyrics && !start.Minimized && !Minimized &&
+            !start.HasPopup && !HasPopup && Window == start.Window && Widget == start.Widget &&
+            ProcessId == start.ProcessId && SourceBounds == start.SourceBounds;
+    }
+
     internal bool MatchesLyricTime(NetEasePage previous, Point point, Rectangle work)
     {
         return previous != null && previous.IsLyrics && IsLyrics && !Minimized && !previous.Minimized &&
