@@ -47,7 +47,7 @@ internal static class NetEaseInput
             {
                 if (!current(start)) return false;
                 var latest = read(start.Window);
-                return latest != null && latest.IsLyrics && latest.MatchesSeekWindow(start) && current(latest) &&
+                return latest != null && latest.IsLyrics && latest.MatchesSeekWindow(start) && latest.SameTrack(start) && current(latest) &&
                     (!latest.Controls.TryGetValue(NetEaseControl.Progress, out var visible) || SameRail(visible, rail));
             });
             if (result != DirectActionResult.Unsupported) return result == DirectActionResult.Delivered;
@@ -69,7 +69,9 @@ internal static class NetEaseInput
                     (!live.HasSongPage && live.Controls.ContainsKey(NetEaseControl.OpenLyrics))) return false;
                 continue;
             }
-            if (!current(live)) return false;
+            if (!current(live) || live.AmbiguousTrack || start.AmbiguousTrack) return false;
+            if (start.Track != null && live.Track == null) continue;
+            if (!live.SameTrack(start)) return false;
             if (live.Controls.TryGetValue(NetEaseControl.Progress, out var confirmed))
             {
                 // Hover can expand a 3 px rail to 8 px around the same center.

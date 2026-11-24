@@ -218,7 +218,11 @@ internal static class NetEaseRegression
             var previous = Page();
             var live = Page();
             var point = new Point(445, 141);
+            previous.Track = live.Track = Tuple.Create("Song A", "Artist", "Album");
             Require(live.MatchesLyricTime(previous, point, area));
+            live.Track = Tuple.Create("Song B", "Artist", "Album");
+            Require(!live.MatchesLyricTime(previous, point, area));
+            live.Track = previous.Track;
             Require(!live.MatchesLyricTime(previous, new Point(100, 141), area));
             live.LyricTimeSeconds++;
             Require(!live.MatchesLyricTime(previous, point, area));
@@ -734,6 +738,85 @@ internal static class NetEaseRegression
         return committed && restored ? 0 : 7;
     }
 
+    private static int SwitchedTrackSeekCheck(NetEasePage original)
+    {
+        if (!original.IsLyrics || original.Track == null || original.Playing != false || original.OrderMode != "列表循环" ||
+            !original.PositionFraction.HasValue) return 4;
+        var work = Screen.PrimaryScreen.WorkingArea;
+        var rail = original.Project(NetEaseControl.Progress, work);
+        if (rail.Width < 2) return 4;
+        bool owned() => PlayerWindows.IsNetEase(original.Window, original.ProcessId);
+        NetEasePage wait(Func<NetEasePage, bool> match)
+        {
+            for (int i = 0; i < 20 && owned(); i++)
+            {
+                var page = NetEaseAccessibility.Read(original.Window);
+                if (page?.IsLyrics == true)
+                {
+                    if (match(page)) return page;
+                    if (!page.Controls.ContainsKey(NetEaseControl.Play))
+                    {
+                        var point = new Point(work.Left + work.Width / 2 + (i % 2) * 12, work.Bottom - 25);
+                        NetEaseInput.Post(page, point, work, 0x0200, IntPtr.Zero);
+                    }
+                }
+                Thread.Sleep(100);
+            }
+            throw new InvalidOperationException("Timed out while verifying a native song change.");
+        }
+        void pauseIfPlaying(NetEasePage page)
+        {
+            if (page.Playing == true && !NetEaseAccessibility.Invoke(page.Window, NetEaseControl.Play, owned))
+                throw new InvalidOperationException("Could not pause the selected track.");
+        }
+        var controller = ControllerFor(original);
+        var start = new Point(rail.Left + (int)Math.Round((rail.Width - 1) * original.PositionFraction.Value), rail.Top + rail.Height / 2);
+        var end = new Point(rail.Left + (int)Math.Round((rail.Width - 1) * .72), start.Y);
+        if (!(bool)Program.Invoke(controller, "RouteNetEase", 0x0201u, start, work, (short)0)) return 5;
+        Program.DispatchFixturePointer(controller, 0x0200, end);
+        Tuple<string, string, string> nextTrack = null;
+        bool safe = false;
+        if (!NetEaseAccessibility.Invoke(original.Window, NetEaseControl.Next, owned)) return 5;
+        try
+        {
+            var next = wait(p => p.Track != null && !p.SameTrack(original) && p.Playing.HasValue);
+            nextTrack = next.Track;
+            pauseIfPlaying(next);
+            next = wait(p => Equals(p.Track, nextTrack) && p.Playing == false && p.PositionFraction.HasValue);
+            double before = next.PositionFraction.Value;
+            Program.DispatchFixturePointer(controller, 0x0202, end, true);
+            safe = true;
+            var after = next;
+            for (int i = 0; i < 12 && safe; i++)
+            {
+                Thread.Sleep(180);
+                after = wait(p => Equals(p.Track, nextTrack) && p.PositionFraction.HasValue);
+                safe = after.Playing == false && Math.Abs(after.PositionFraction.Value - before) <= .002;
+            }
+            Console.WriteLine("Real controller release on changed song: before={0}, after={1}", before, after.PositionFraction);
+            if (!safe) NetEaseInput.Seek(after, before, owned);
+        }
+        finally
+        {
+            var current = wait(p => p.Track != null && p.Controls.ContainsKey(NetEaseControl.Previous));
+            if (!current.SameTrack(original))
+            {
+                if ((nextTrack != null && !Equals(current.Track, nextTrack)) ||
+                    !NetEaseAccessibility.Invoke(original.Window, NetEaseControl.Previous, owned))
+                    throw new InvalidOperationException("Cannot return to original song.");
+            }
+            var back = wait(p => p.SameTrack(original) && p.Playing.HasValue);
+            pauseIfPlaying(back);
+            back = wait(p => p.SameTrack(original) && p.Playing == false && p.PositionFraction.HasValue);
+            if (!NetEaseInput.Seek(back, original.PositionFraction.Value, owned)) throw new InvalidOperationException("Cannot restore original song position.");
+            wait(p => p.SameTrack(original) && p.Playing == false &&
+                p.OrderMode == original.OrderMode && p.PositionFraction.HasValue &&
+                Math.Abs(p.PositionFraction.Value - original.PositionFraction.Value) <= .002);
+            Console.WriteLine("Original song, pause, order and position restored.");
+        }
+        return safe ? 0 : 7;
+    }
+
     private static int NativeVolumeCheck(NetEasePage page)
     {
         var work = Screen.PrimaryScreen.WorkingArea;
@@ -861,6 +944,7 @@ internal static class NetEaseRegression
             }
             return 5;
         }
+        if (args.Length == 2 && args[1] == "switched-track-seek-check") return SwitchedTrackSeekCheck(page);
         if (args.Length == 2 && args[1] == "native-volume-check") return NativeVolumeCheck(page);
         if (args.Length > 1 && args[1] == "volume-check")
         {

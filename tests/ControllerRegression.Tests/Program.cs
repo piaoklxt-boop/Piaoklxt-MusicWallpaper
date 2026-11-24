@@ -960,11 +960,22 @@ internal static class Program
             Assert(calls == 1 && ok == (result == DirectActionResult.Delivered) && source.Clicks.Count == 1,
                 "A definitive or uncertain session result produced another seek.");
         }
-        foreach (var invalid in new[] { ordinary, other, moved, popup })
+        start.Track = Tuple.Create("Song A", "Artist", "Album");
+        expanded.Track = start.Track;
+        var changed = Snapshot(true);
+        changed.Track = Tuple.Create("Song B", "Artist", "Album");
+        var sameTitle = Snapshot(true);
+        sameTitle.Track = Tuple.Create("Song A", "Different artist", "Album");
+        var ambiguous = Snapshot(true);
+        ambiguous.Track = start.Track;
+        ambiguous.AmbiguousTrack = true;
+        foreach (var invalid in new[] { ordinary, other, moved, popup, changed, sameTitle, ambiguous, Snapshot(true) })
         {
             bool ok = NetEaseInput.CommitDrag(start, rail, bounds, rail.Left, h => invalid, p => true,
                 (id, f, valid) => valid() ? DirectActionResult.Delivered : DirectActionResult.Rejected);
             Assert(!ok, "A stale session gesture passed its final check.");
+            Assert(!NetEaseInput.CommitDrag(start, rail, bounds, rail.Left, h => invalid, p => true),
+                "A stale track received the rail fallback.");
         }
         Assert(NetEaseInput.CommitDrag(start, rail, bounds, rail.Left, h => expanded, p => true,
             (id, f, valid) => DirectActionResult.Unsupported), "Unavailable session failed to use the rail.");

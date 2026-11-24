@@ -22,6 +22,13 @@ internal sealed class NetEasePage
 {
     internal IntPtr Window, Widget;
     internal uint ProcessId;
+    internal Tuple<string, string, string> Track;
+    internal bool AmbiguousTrack;
+
+    internal bool SameTrack(NetEasePage other)
+    {
+        return other != null && !AmbiguousTrack && !other.AmbiguousTrack && Equals(Track, other.Track);
+    }
     internal Rectangle SourceBounds, SongViewport;
     internal bool HasSongPage, Minimized;
     internal readonly Dictionary<NetEaseControl, Rectangle> Controls = new Dictionary<NetEaseControl, Rectangle>();
@@ -80,7 +87,7 @@ internal sealed class NetEasePage
 
     internal bool MatchesLyricTime(NetEasePage previous, Point point, Rectangle work)
     {
-        return previous != null && previous.IsLyrics && IsLyrics && !Minimized && !previous.Minimized &&
+        return SameTrack(previous) && previous.IsLyrics && IsLyrics && !Minimized && !previous.Minimized &&
             Window == previous.Window && Widget == previous.Widget && ProcessId == previous.ProcessId &&
             SourceBounds == previous.SourceBounds && LyricTimeId != 0 && LyricTimeId == previous.LyricTimeId &&
             LyricTimeSeconds == previous.LyricTimeSeconds && !HasPopup && Controls.TryGetValue(NetEaseControl.LyricTime, out var live) &&
@@ -461,6 +468,7 @@ internal static class NetEaseAccessibility
                     }
                     return;
                 }
+                if (song && test == "tid_tracktitle_artist") ReadTrack(node);
                 bar |= id == "page_pc_mini_bar";
                 if (song && id == "mod_pc_lyric_record" && test == "tid_lyricdisplay_list")
                 { Add(NetEaseControl.Lyrics, node); return; }
@@ -511,6 +519,54 @@ internal static class NetEaseAccessibility
                 catch (COMException) { }
                 catch (ArgumentException) { }
             }
+        }
+
+        private static string Attribute(IAccessible node, string name)
+        {
+            var values = new string[1];
+            var dom = Dom(node);
+            return dom != null && dom.NamedAttributes(1, new[] { name }, namespaces, values) == 0 ? values[0] : null;
+        }
+
+        private static string SingleTitle(IAccessible group, bool stopAtList)
+        {
+            string value = null;
+            int count = group.accChildCount;
+            if (count < 1 || count > 12) return null;
+            for (int i = 1; i <= count; i++)
+            {
+                var child = group.get_accChild(i) as IAccessible;
+                if (child == null) continue;
+                int role = Convert.ToInt32(child.get_accRole(0));
+                if (stopAtList && role == 33) break;
+                if (role != 20) continue;
+                string title = Attribute(child, "title");
+                if (string.IsNullOrEmpty(title)) continue;
+                if (title.Length > 512 || value != null) return null;
+                value = title;
+            }
+            return value;
+        }
+
+        private void ReadTrack(IAccessible artist)
+        {
+            // The page's analytics song ID can remain unchanged across real song switches.
+            if (!(artist.accParent is IAccessible list) || Convert.ToInt32(list.get_accRole(0)) != 33 ||
+                !(list.accParent is IAccessible section)) return;
+            string title = SingleTitle(section, true), artists = SingleTitle(artist, false);
+            if (title == null || artists == null) return;
+            string album = null;
+            int count = list.accChildCount;
+            if (count > 12) return;
+            for (int i = 1; i <= count; i++)
+            {
+                var row = list.get_accChild(i) as IAccessible;
+                if (row != null && Attribute(row, "data-testid") == "tid_tracktitle_album")
+                    album = SingleTitle(row, false);
+            }
+            var track = Tuple.Create(title, artists, album);
+            if (page.Track != null && !page.Track.Equals(track)) page.AmbiguousTrack = true;
+            page.Track = track;
         }
 
         private void ReadVolume(IAccessible node, int depth)
