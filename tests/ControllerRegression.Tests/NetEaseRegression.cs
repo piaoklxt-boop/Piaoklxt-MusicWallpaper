@@ -150,24 +150,36 @@ internal static class NetEaseRegression
                     commands[1] == MediaSessionCommand.Previous && commands[2] == MediaSessionCommand.Next);
             }
         });
-        run("Playback shortcuts consume one exact chord per press only while active", () =>
+        run("Registered playback shortcuts reject conflicts atomically and persist editor choices", () =>
         {
-            bool active = false;
+            using var owner = new Form();
+            using var rival = new Form();
             var sent = new System.Collections.Generic.List<Keys>();
-            var keys = new PlaybackKeys(() => active, sent.Add);
-            foreach (var key in new[] { Keys.Space, Keys.A, Keys.D, Keys.W, Keys.S })
+            var hotkeys = new PlaybackHotkeys(owner.Handle, sent.Add);
+            var custom = new[] { Keys.Control | Keys.Alt | Keys.F6, Keys.Control | Keys.Alt | Keys.F7,
+                Keys.Control | Keys.Alt | Keys.F8, Keys.Control | Keys.Alt | Keys.F9, Keys.Control | Keys.Alt | Keys.F10 };
+            var conflict = Keys.Control | Keys.Alt | Keys.F11;
+            bool blocker = Native.RegisterHotKey(rival.Handle, 201, 0x4003, (uint)Keys.F11);
+            try
             {
-                active = false;
-                Require(!keys.Handle(key, true, true) && !keys.Handle(key, false, false));
-                active = true;
-                Require(!keys.Handle(key, true, false) && keys.Handle(key, true, true) && keys.Handle(key, true, true));
-                Require(keys.Handle(key, false, false) && !keys.Handle(key, false, false));
+                Require(blocker && hotkeys.Configure(custom, true) == null);
+                Require(!Native.RegisterHotKey(rival.Handle, 202, 0x4003, (uint)Keys.F6));
+                Require(hotkeys.Receive(0x3000, new IntPtr(((int)Keys.F6 << 16) | 3)) && sent.Count == 1 && sent[0] == Keys.Space);
+                var changed = (Keys[])custom.Clone();
+                changed[0] = conflict;
+                Require(hotkeys.Configure(changed, true) != null && hotkeys.Active(0) == custom[0]);
+                changed[0] = custom[1];
+                Require(hotkeys.Configure(changed, true) != null && hotkeys.Active(1) == custom[1]);
+                using var panel = new ControlPanelForm(new ThemePreferences { Shortcuts = custom }, new ExplorerAppearanceSettings());
+                var roundTrip = PlaybackHotkeys.Read(panel.ReadTheme().Serialize());
+                for (int i = 0; i < custom.Length; i++) Require(roundTrip[i] == custom[i]);
+                var automatic = new Keys[5];
+                hotkeys.Configure(automatic, false);
+                Require(!hotkeys.Receive(0x3000, new IntPtr(((int)Keys.F6 << 16) | 3)));
+                hotkeys.Clear();
+                Require(Native.RegisterHotKey(rival.Handle, 202, 0x4003, (uint)Keys.F6));
             }
-            Require(sent.Count == 5 && !keys.Handle(Keys.Q, true, true));
-            Require(WallpaperContext.ShortcutCommand(sent[0]) == MediaSessionCommand.Toggle &&
-                WallpaperContext.ShortcutCommand(sent[1]) == MediaSessionCommand.Previous &&
-                WallpaperContext.ShortcutCommand(sent[2]) == MediaSessionCommand.Next &&
-                WallpaperContext.ShortcutVolume(sent[3]) == 120 && WallpaperContext.ShortcutVolume(sent[4]) == -120);
+            finally { hotkeys.Clear(); Native.UnregisterHotKey(rival.Handle, 201); Native.UnregisterHotKey(rival.Handle, 202); }
         });
         run("NetEase follows the album resource's lyrics-side color and both native gradient edges", () =>
         {

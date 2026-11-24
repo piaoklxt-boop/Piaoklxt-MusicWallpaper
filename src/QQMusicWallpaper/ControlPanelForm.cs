@@ -44,6 +44,9 @@ internal sealed class ControlPanelForm : Form
     private readonly TabControl tabs = new TabControl { Dock = DockStyle.Fill, Name = "SettingsTabs", Multiline = true };
     private readonly ThemePreview preview = new ThemePreview();
     private readonly ComboBox playerChoice = new ComboBox { Name = "WallpaperPlayer", Dock = DockStyle.Top, DropDownStyle = ComboBoxStyle.DropDownList };
+    private readonly ComboBox[] modifiers = new ComboBox[PlaybackHotkeys.Actions.Length];
+    private readonly ComboBox[] mainKeys = new ComboBox[PlaybackHotkeys.Actions.Length];
+    private readonly Label[] activeKeys = new Label[PlaybackHotkeys.Actions.Length];
     private TabPage playerTab;
     internal event Action<WallpaperPlayer> PlayerRequested;
     private readonly Label paletteHint = Hint("");
@@ -117,7 +120,8 @@ internal sealed class ControlPanelForm : Form
         playerChoice.SelectionChangeCommitted += delegate { PlayerRequested?.Invoke((WallpaperPlayer)playerChoice.SelectedIndex); };
         Add(qqPage.Item2, playerChoice);
         Add(qqPage.Item2, playbackKeys);
-        Add(qqPage.Item2, Hint("壁纸运行时，按住 Ctrl + Alt：空格播放或暂停，A / D 上一首或下一首，W / S 增减音量。"));
+        Add(qqPage.Item2, BuildShortcutEditor());
+        Add(qqPage.Item2, Hint("自动优先使用 Ctrl+Alt，已占用时尝试加 Shift。自定义后点“应用”，有冲突会提示。"));
         Add(qqPage.Item2, qqMusic);
         Add(qqPage.Item2, lyricsOnly);
         Add(qqPage.Item2, SliderRow("颜色强度", qqMusicTint, "%"));
@@ -265,6 +269,51 @@ internal sealed class ControlPanelForm : Form
         lyricsOnly.Visible = !cloud;
     }
 
+    private Control BuildShortcutEditor()
+    {
+        var grid = new TableLayoutPanel { AutoSize = true, ColumnCount = 4, Dock = DockStyle.Top };
+        foreach (int width in new[] { 17, 27, 20, 36 }) grid.ColumnStyles.Add(new ColumnStyle(SizeType.Percent, width));
+        string[] headings = { "操作", "组合键", "按键", "当前生效" };
+        for (int col = 0; col < headings.Length; col++) grid.Controls.Add(Hint(headings[col]), col, 0);
+        for (int i = 0; i < PlaybackHotkeys.Actions.Length; i++)
+        {
+            var modifier = modifiers[i] = ShortcutList("ShortcutModifiers" + i);
+            modifier.Items.Add("自动");
+            foreach (var m in PlaybackHotkeys.Modifiers)
+                modifier.Items.Add(PlaybackHotkeys.Name(m | Keys.Space).Replace("+Space", ""));
+            var key = mainKeys[i] = ShortcutList("ShortcutKey" + i);
+            foreach (var k in PlaybackHotkeys.MainKeys) key.Items.Add(PlaybackHotkeys.Name(k));
+            modifier.SelectedIndexChanged += delegate { MarkDirty(); };
+            key.SelectedIndexChanged += delegate { MarkDirty(); };
+            grid.Controls.Add(Hint(PlaybackHotkeys.Labels[i]), 0, i + 1);
+            grid.Controls.Add(modifier, 1, i + 1);
+            grid.Controls.Add(key, 2, i + 1);
+            grid.Controls.Add(activeKeys[i] = Hint("未启用"), 3, i + 1);
+        }
+        return grid;
+    }
+
+    private static ComboBox ShortcutList(string name)
+    {
+        return new ComboBox { Name = name, Dock = DockStyle.Fill, DropDownStyle = ComboBoxStyle.DropDownList };
+    }
+
+    private Keys[] ReadShortcuts()
+    {
+        var result = new Keys[modifiers.Length];
+        for (int i = 0; i < result.Length; i++)
+            if (modifiers[i].SelectedIndex > 0 && mainKeys[i].SelectedIndex >= 0)
+                result[i] = PlaybackHotkeys.Modifiers[modifiers[i].SelectedIndex - 1] | PlaybackHotkeys.MainKeys[mainKeys[i].SelectedIndex];
+        return result;
+    }
+
+    internal void SetShortcutStatus(PlaybackHotkeys keys, bool active)
+    {
+        for (int i = 0; i < activeKeys.Length; i++)
+            activeKeys[i].Text = !active || keys == null ? "未启用" :
+                keys.Active(i) == Keys.None ? "冲突，未启用" : PlaybackHotkeys.Name(keys.Active(i));
+    }
+
     internal void ShowPlayerPage() { tabs.SelectedTab = playerTab; }
 
     private void LoadValues(ThemePreferences theme, ExplorerAppearanceSettings explorer)
@@ -281,6 +330,13 @@ internal sealed class ControlPanelForm : Form
         tone.SelectedIndex = (int)theme.Tone;
         general.Checked = theme.GeneralApps; generalTint.Value = theme.GeneralTint; taskbarColors.Checked = theme.TaskbarColors;
         playbackKeys.Checked = theme.PlaybackKeys;
+        for (int i = 0; i < modifiers.Length; i++)
+        {
+            var chord = theme.Shortcuts[i];
+            modifiers[i].SelectedIndex = Array.IndexOf(PlaybackHotkeys.Modifiers, chord & Keys.Modifiers) + 1;
+            var key = chord == Keys.None ? PlaybackHotkeys.Actions[i] : chord & Keys.KeyCode;
+            mainKeys[i].SelectedIndex = PlaybackHotkeys.MainKeys.IndexOf(key);
+        }
         lyricsOnly.Checked = theme.LyricsOnly; qqMusic.Checked = theme.QQMusic; qqMusicTint.Value = theme.QQMusicTint;
         UpdatePreview();
         word.Checked = theme.Word; excel.Checked = theme.Excel; powerpoint.Checked = theme.PowerPoint;
@@ -294,6 +350,11 @@ internal sealed class ControlPanelForm : Form
     }
     private void UpdateAvailability()
     {
+        for (int i = 0; i < modifiers.Length; i++)
+        {
+            modifiers[i].Enabled = playbackKeys.Checked;
+            mainKeys[i].Enabled = playbackKeys.Checked && modifiers[i].SelectedIndex > 0;
+        }
         shell.Enabled = palette.Enabled = tone.Enabled = general.Enabled = taskbarColors.Enabled = follow.Checked;
         colorSource.Enabled = follow.Checked && ThemePaletteColors.UsesPlaybackColor((ThemePalette)palette.SelectedIndex);
         brightness.Enabled = follow.Checked;
@@ -337,7 +398,7 @@ internal sealed class ControlPanelForm : Form
             ";taskbar=" + taskbar.Checked + ";taskbarTransparency=" + taskbarTransparency.Value + ";edge=" + extendBottom.Checked + ";depth=" + edgeDepth.Value;
     }
     internal ExplorerAppearanceSettings ReadExplorer() { return new ExplorerAppearanceSettings { FolderSizes = folderSizes.Checked, Enabled = explorerEnabled.Checked, Transparency = transparency.Value, TintGray = gray.Value, SidebarAcrylic = sidebar.Checked, FileAreaAcrylic = files.Checked, HeaderStyle = (ExplorerHeaderStyle)header.SelectedIndex, HeaderTint = headerTint.Value, TaskbarAcrylic = taskbar.Checked, TaskbarTransparency = taskbarTransparency.Value, ExtendBottom = extendBottom.Checked, EdgeDepth = edgeDepth.Value }; }
-    internal ThemePreferences ReadTheme() { return new ThemePreferences { Enabled = follow.Checked, ColorizeShell = shell.Checked, MatchBrightness = brightness.Checked, DarkApps = dark.Checked, Palette = (ThemePalette)palette.SelectedIndex, ColorSource = (ThemeColorSource)colorSource.SelectedIndex, Tone = (ThemeTone)tone.SelectedIndex, GeneralApps = general.Checked, GeneralTint = generalTint.Value, QQMusic = qqMusic.Checked, LyricsOnly = lyricsOnly.Checked, PlaybackKeys = playbackKeys.Checked, QQMusicTint = qqMusicTint.Value, TaskbarColors = taskbarColors.Checked, Word = word.Checked, Excel = excel.Checked, PowerPoint = powerpoint.Checked, OfficeInterface = officeInterface.Checked, OfficeContent = officeContent.Checked, OfficeTint = officeTint.Value }; }
+    internal ThemePreferences ReadTheme() { return new ThemePreferences { Enabled = follow.Checked, ColorizeShell = shell.Checked, MatchBrightness = brightness.Checked, DarkApps = dark.Checked, Palette = (ThemePalette)palette.SelectedIndex, ColorSource = (ThemeColorSource)colorSource.SelectedIndex, Tone = (ThemeTone)tone.SelectedIndex, GeneralApps = general.Checked, GeneralTint = generalTint.Value, QQMusic = qqMusic.Checked, LyricsOnly = lyricsOnly.Checked, PlaybackKeys = playbackKeys.Checked, Shortcuts = ReadShortcuts(), QQMusicTint = qqMusicTint.Value, TaskbarColors = taskbarColors.Checked, Word = word.Checked, Excel = excel.Checked, PowerPoint = powerpoint.Checked, OfficeInterface = officeInterface.Checked, OfficeContent = officeContent.Checked, OfficeTint = officeTint.Value }; }
     private void Apply()
     {
         if (applying || ApplyRequested == null) return;

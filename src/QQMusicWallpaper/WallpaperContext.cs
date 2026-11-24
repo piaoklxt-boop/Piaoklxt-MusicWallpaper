@@ -30,6 +30,7 @@ internal sealed partial class WallpaperContext : ApplicationContext
 	private sealed class HiddenWindow : Form
 	{
 		private readonly Action onHotkey;
+        internal PlaybackHotkeys Playback;
         private readonly Action<int> command;
 
 		public HiddenWindow(Action onHotkeyAction) : this(onHotkeyAction, null) { }
@@ -53,7 +54,8 @@ internal sealed partial class WallpaperContext : ApplicationContext
 		{
             if (command != null && Program.CommandMessage != 0 && message.Msg == Program.CommandMessage)
             { int requested = (int)message.WParam.ToInt64(); BeginInvoke((Action)(() => command(requested))); return; }
-			if (message.Msg == 786 && message.WParam.ToInt32() == 20813)
+			if (message.Msg == 786 && Playback != null && Playback.Receive(message.WParam.ToInt32(), message.LParam)) return;
+            if (message.Msg == 786 && message.WParam.ToInt32() == 20813)
 			{
 				onHotkey();
 			}
@@ -369,7 +371,10 @@ internal sealed partial class WallpaperContext : ApplicationContext
 		CleanupOrphanedRenderers();
 		rendererJob = CreateRendererJob();
 		window = new HiddenWindow(OnHotkey, ExecuteCommand);
-        playbackKeysEnabled = ThemePreferences.Load(Path.Combine(AppPaths.ThemeDirectory, "theme-sync.ini")).PlaybackKeys;
+        var keyboardPreferences = ThemePreferences.Load(Path.Combine(AppPaths.ThemeDirectory, "theme-sync.ini"));
+        playbackKeysEnabled = keyboardPreferences.PlaybackKeys;
+        shortcutPreferences = keyboardPreferences.Shortcuts;
+        window.Playback = playbackHotkeys = new PlaybackHotkeys(window.Handle, QueuePlaybackShortcut);
         netEaseEvents = new NetEasePageEvents(netEase.StructureHint);
         netEase.PageChanged += OnNetEasePageChanged;
 		volumeOverlay = new VolumeOverlayForm();
@@ -551,24 +556,30 @@ internal sealed partial class WallpaperContext : ApplicationContext
         controlPanel = new ControlPanelForm(
             ThemePreferences.Load(Path.Combine(AppPaths.ThemeDirectory, "theme-sync.ini")),
             ExplorerAppearanceSettings.Load(ExplorerAppearanceSettings.SettingsPath));
+        RefreshShortcutStatus();
         controlPanel.PlayerRequested += SelectPlayer;
         controlPanel.SetPlayer(selectedPlayer);
         controlPanel.ApplyRequested += (theme, explorer, completed) =>
         {
             var context = themeContext;
             if (context == null) { completed("主题服务还在启动，请稍后重试。"); return; }
+            var priorKeys = shortcutPreferences;
+            bool priorEnabled = playbackKeysEnabled;
+            string conflict = ConfigureShortcuts(theme.Shortcuts, theme.PlaybackKeys, true);
+            if (conflict != null) { completed(conflict); return; }
+            Action<string> finish = result => window.BeginInvoke((Action)(() =>
+            {
+                if (result != null) ConfigureShortcuts(priorKeys, priorEnabled, false);
+                completed(result);
+            }));
             OperationLog.Record(OperationKind.SettingsApply, "runtime-queued");
             explorerThemeRuntime.ApplyAsync(explorer, error =>
             {
                 OperationLog.Record(OperationKind.SettingsApply, error == null ? "runtime-completed" : "runtime-failed");
-                if (error != null) { completed(error); return; }
+                if (error != null) { finish(error); return; }
                 RendererAppearance.Apply(rendererProcess, explorer);
                 OperationLog.Record(OperationKind.SettingsApply, "renderer-posted");
-                context.RequestApply(theme, explorer, result =>
-                {
-                    if (string.IsNullOrEmpty(result)) playbackKeysEnabled = theme.PlaybackKeys;
-                    completed(result);
-                });
+                context.RequestApply(theme, explorer, finish);
             });
         };
         PresentControlPanel();
@@ -984,6 +995,7 @@ internal sealed partial class WallpaperContext : ApplicationContext
 						return false;
 					}
 					embedded = true;
+                    ConfigureShortcuts(shortcutPreferences, playbackKeysEnabled, false);
 					Log("STAGE 2 COMPLETE: renderer and source geometry are verified.");
 				}
 				else
@@ -1177,7 +1189,8 @@ internal sealed partial class WallpaperContext : ApplicationContext
 	private void StopRenderer()
 	{
 		Interlocked.Increment(ref playbackEpoch);
-        RemovePlaybackHook();
+        playbackHotkeys?.Clear();
+        if (controlPanel != null && !controlPanel.IsDisposed) controlPanel.SetShortcutStatus(playbackHotkeys, false);
 		RendererAppearance.Tint.SetTarget(0);
 		CancelPendingQQPopupPresentation();
 		try
@@ -3335,19 +3348,8 @@ internal sealed partial class WallpaperContext : ApplicationContext
 				else
 				{
 					Interlocked.Exchange(ref lastMouseHookEventTicks, DateTime.UtcNow.Ticks);
-					var keys = new PlaybackKeys(() => playbackKeysEnabled && enabled && embedded && !suspended && !exiting,
-                        QueuePlaybackShortcut);
-                    var keyboard = embedded ? Native.SetWindowsHookEx(13, keys.Callback, IntPtr.Zero, 0u) : IntPtr.Zero;
-                    if (keyboard != IntPtr.Zero) Interlocked.Exchange(ref playbackHook, keyboard);
-                    if (embedded) Log("Playback shortcuts hook: " + (keyboard != IntPtr.Zero ? "ready" : "failed " + Marshal.GetLastWin32Error()));
-                    try { Application.Run(new ApplicationContext()); }
-                    finally
-                    {
-                        if (keyboard != IntPtr.Zero && Interlocked.CompareExchange(ref playbackHook, IntPtr.Zero, keyboard) == keyboard)
-                            Native.UnhookWindowsHookEx(keyboard);
-                        GC.KeepAlive(keys);
-                        Native.UnhookWindowsHookEx(intPtr);
-                    }
+					try { Application.Run(new ApplicationContext()); }
+                    finally { Native.UnhookWindowsHookEx(intPtr); }
 				}
 				lock (mouseHookSync)
 				{

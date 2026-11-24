@@ -7,56 +7,10 @@ using System.Windows.Forms;
 
 namespace QQMusicWallpaper;
 
-internal sealed class PlaybackKeys
-{
-    private readonly Func<bool> active;
-    private readonly Action<Keys> dispatch;
-    private readonly HashSet<Keys> held = new HashSet<Keys>();
-    internal readonly Native.LowLevelMouseProc Callback;
-
-    internal PlaybackKeys(Func<bool> active, Action<Keys> dispatch)
-    {
-        this.active = active;
-        this.dispatch = dispatch;
-        Callback = OnKeyboard;
-    }
-
-    internal static bool Bound(Keys key) => key == Keys.Space || key == Keys.A || key == Keys.D || key == Keys.W || key == Keys.S;
-
-    internal bool Handle(Keys key, bool down, bool modifiers)
-    {
-        if (!Bound(key)) return false;
-        if (!down) return held.Remove(key);
-        if (held.Contains(key)) return true;
-        if (!modifiers || !active()) return false;
-        held.Add(key);
-        dispatch(key);
-        return true;
-    }
-
-    private static bool Pressed(Keys key) => (Native.GetAsyncKeyState((int)key) & 0x8000) != 0;
-
-    private IntPtr OnKeyboard(int code, IntPtr message, IntPtr data)
-    {
-        if (code >= 0)
-        {
-            var key = (Keys)Marshal.ReadInt32(data);
-            if (Bound(key))
-            {
-                int msg = message.ToInt32();
-                bool down = msg == 0x100 || msg == 0x104;
-                bool modifiers = down && Pressed(Keys.ControlKey) && Pressed(Keys.Menu) &&
-                    !Pressed(Keys.ShiftKey) && !Pressed(Keys.LWin) && !Pressed(Keys.RWin);
-                if ((down || msg == 0x101 || msg == 0x105) && Handle(key, down, modifiers)) return new IntPtr(1);
-            }
-        }
-        return Native.CallNextHookEx(IntPtr.Zero, code, message, data);
-    }
-}
-
 internal sealed partial class WallpaperContext
 {
-    private IntPtr playbackHook;
+    private PlaybackHotkeys playbackHotkeys;
+    private Keys[] shortcutPreferences = new Keys[PlaybackHotkeys.Actions.Length];
     private int playbackEpoch;
     private readonly Func<WallpaperPlayer, uint, MediaSessionCommand, Func<bool>, DirectActionResult>
         shortcutMedia = MediaSessionCommands.ForShortcut;
@@ -64,10 +18,37 @@ internal sealed partial class WallpaperContext
     private readonly Queue<Action> pendingPlaybackKeys = new Queue<Action>();
     private bool processingPlaybackKeys;
 
-    private void RemovePlaybackHook()
+    private string ConfigureShortcuts(Keys[] keys, bool enabledKeys, bool validate)
     {
-        var hook = Interlocked.Exchange(ref playbackHook, IntPtr.Zero);
-        if (hook != IntPtr.Zero) Native.UnhookWindowsHookEx(hook);
+        if (playbackHotkeys == null) return null;
+        string error = null;
+        if (enabledKeys && (embedded || validate)) error = playbackHotkeys.Configure(keys, validate);
+        if (!embedded || !enabledKeys) playbackHotkeys.Clear();
+        if (error == null || !validate)
+        {
+            Interlocked.Increment(ref playbackEpoch);
+            shortcutPreferences = keys;
+            playbackKeysEnabled = enabledKeys;
+        }
+        RefreshShortcutStatus();
+        if (embedded && enabledKeys && (error == null || !validate))
+        {
+            var bindings = new string[PlaybackHotkeys.Actions.Length];
+            for (int i = 0; i < bindings.Length; i++)
+            {
+                var chord = playbackHotkeys.Active(i);
+                bindings[i] = PlaybackHotkeys.Labels[i] + "=" + (chord == Keys.None ? "unavailable" : PlaybackHotkeys.Name(chord));
+            }
+            Log("Playback shortcuts registered: " + string.Join(", ", bindings));
+        }
+        if (error != null) Log("Playback shortcuts: " + error);
+        return error;
+    }
+
+    private void RefreshShortcutStatus()
+    {
+        if (controlPanel != null && !controlPanel.IsDisposed)
+            controlPanel.SetShortcutStatus(playbackHotkeys, embedded && playbackKeysEnabled);
     }
 
     private void QueuePlaybackShortcut(Keys key)
@@ -117,6 +98,8 @@ internal sealed partial class WallpaperContext
 
     private void RunPlaybackShortcut(Keys key, WallpaperPlayer player, IntPtr source, uint pid, Func<bool> current)
     {
+        OperationLog.Record(OperationKind.DesktopInteraction, "global-" + player + "-" +
+            (ShortcutVolume(key) == 0 ? ShortcutCommand(key).ToString() : key == Keys.W ? "VolumeUp" : "VolumeDown"));
         short volume = ShortcutVolume(key);
         if (volume == 0)
         {

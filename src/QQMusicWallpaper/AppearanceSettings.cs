@@ -2,6 +2,7 @@ using System;
 using System.Globalization;
 using System.IO;
 using System.Text;
+using System.Windows.Forms;
 using System.Text.RegularExpressions;
 
 namespace QQMusicWallpaper;
@@ -18,6 +19,7 @@ internal sealed class ThemePreferences
     public ThemeTone Tone;
     public ThemeColorSource ColorSource;
     public bool PlaybackKeys = true;
+    public Keys[] Shortcuts = new Keys[PlaybackHotkeys.Actions.Length];
 
     internal WallpaperPlayer ColorPlayer(WallpaperPlayer selected)
     {
@@ -47,6 +49,7 @@ internal sealed class ThemePreferences
         value.ColorizeShell = AppearanceIni.ReadInt(text, "ColorizeShell", 1, 0, 1) == 1;
         value.DarkApps = AppearanceIni.ReadInt(text, "DarkApps", 1, 0, 1) == 1;
         value.Palette = (ThemePalette)AppearanceIni.ReadInt(text, "Palette", 0, 0, 5);
+        value.Shortcuts = PlaybackHotkeys.Read(text);
         value.PlaybackKeys = AppearanceIni.ReadInt(text, "PlaybackKeys", 1, 0, 1) == 1;
         value.ColorSource = (ThemeColorSource)AppearanceIni.ReadInt(text, "ColorSource", 0, 0, 2);
         value.Tone = (ThemeTone)AppearanceIni.ReadInt(text, "Tone", 0, 0, 2);
@@ -67,7 +70,7 @@ internal sealed class ThemePreferences
 
     internal string Serialize()
     {
-        return "Enabled=" + (Enabled ? 1 : 0) + "\nMatchBrightness=" + (MatchBrightness ? 1 : 0) +
+        return PlaybackHotkeys.Serialize(Shortcuts) + "Enabled=" + (Enabled ? 1 : 0) + "\nMatchBrightness=" + (MatchBrightness ? 1 : 0) +
             "\nColorizeShell=" + (ColorizeShell ? 1 : 0) + "\nDarkApps=" + (DarkApps ? 1 : 0) +
             "\nPlaybackKeys=" + (PlaybackKeys ? 1 : 0) + "\nColorSource=" + (int)ColorSource + "\nPalette=" + (int)Palette + "\nWord=" + (Word ? 1 : 0) + "\nExcel=" + (Excel ? 1 : 0) +
             "\nPowerPoint=" + (PowerPoint ? 1 : 0) + "\nOfficeInterface=" + (OfficeInterface ? 1 : 0) +
@@ -77,7 +80,12 @@ internal sealed class ThemePreferences
             "\nTaskbarColors=" + (TaskbarColors ? 1 : 0) + "\n";
     }
 
-    internal ThemePreferences Copy() { return (ThemePreferences)MemberwiseClone(); }
+    internal ThemePreferences Copy()
+    {
+        var copy = (ThemePreferences)MemberwiseClone();
+        copy.Shortcuts = (Keys[])Shortcuts.Clone();
+        return copy;
+    }
 }
 
 internal enum ExplorerHeaderStyle { ThemeColor, Neutral, Acrylic }
