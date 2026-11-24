@@ -76,7 +76,8 @@ namespace QQMusicWallpaperThemeSync
         private readonly System.Threading.Timer timer;
         private readonly object updateLock = new object();
         private readonly Action<Color, bool?, bool, bool> applyRegistry = ThemeRegistry.Apply;
-        private QQMusicWallpaper.WallpaperPlayer currentPlayer;
+        private QQMusicWallpaper.WallpaperPlayer currentPlayer, samplePlayer;
+        private QQMusicWallpaper.NetEaseMonitor sampleMonitor;
         private QQMusicWallpaper.NetEaseMonitor netEase;
         private QQMusicWallpaper.ThemeSamples samples = Sampler.CreateSamples();
         private bool shuttingDown;
@@ -111,7 +112,7 @@ namespace QQMusicWallpaperThemeSync
             settingsPath = Path.Combine(root, "theme-sync.ini");
             backupPath = Path.Combine(root, "theme-original.reg.txt");
             QQMusicWallpaper.PlaybackAccent.ConfigureCache(Path.Combine(root, "lyrics-playback-color.ini"));
-            QQMusicWallpaper.PlaybackAccent.NetEase.ConfigureCache(Path.Combine(root, "netease-lyrics-button-color.ini"));
+            QQMusicWallpaper.PlaybackAccent.NetEase.ConfigureCache(Path.Combine(root, "netease-album-cover-color.ini"));
             ReadSettings();
             explorerPreferences = QQMusicWallpaper.ExplorerAppearanceSettings.Load(QQMusicWallpaper.ExplorerAppearanceSettings.SettingsPath);
             surfaces = new QQMusicWallpaper.AppearanceSurfaces();
@@ -172,22 +173,36 @@ namespace QQMusicWallpaperThemeSync
                 lock (updateLock)
                 {
                     netEase = monitor;
-                    if (currentPlayer == player) return;
-                    samples.Dispose();
                     currentPlayer = player;
-                    samples = player == QQMusicWallpaper.WallpaperPlayer.QQMusic ? Sampler.CreateSamples() :
-                        new QQMusicWallpaper.ThemeSamples(() =>
-                        {
-                            var page = monitor.Current;
-                            if (page == null || !page.IsLyrics || page.ButtonFill.IsEmpty) return null;
-                            return new QQMusicWallpaper.ThemeSample(page.ButtonFill, page.ButtonFill.GetBrightness());
-                        }, sample => QQMusicWallpaper.PlaybackAccent.NetEase.AcceptColor(sample.Color));
+                    SelectSampleSource();
                     lastColor = Color.Empty;
                     lastLight = null;
                     RefreshSurfaces();
                     UpdateColor(true);
                 }
             });
+        }
+
+        private void SelectSampleSource()
+        {
+            var source = officePreferences.ColorPlayer(currentPlayer);
+            var monitor = source == QQMusicWallpaper.WallpaperPlayer.NetEase && currentPlayer == source ? netEase : null;
+            if (samplePlayer == source && sampleMonitor == monitor) return;
+            samples.Dispose();
+            samplePlayer = source;
+            sampleMonitor = monitor;
+            samples = source == QQMusicWallpaper.WallpaperPlayer.QQMusic ? Sampler.CreateSamples() :
+                new QQMusicWallpaper.ThemeSamples(() =>
+                {
+                    var page = monitor != null ? monitor.Current :
+                        QQMusicWallpaper.NetEaseAccessibility.Read(QQMusicWallpaper.PlayerWindows.NetEaseMain());
+                    if (page == null || !page.IsLyrics || page.AlbumCover == null) return null;
+                    var result = QQMusicWallpaper.NetEaseCoverPalette.Read(page.AlbumCover, page.UseDomainColors);
+                    var live = monitor != null ? monitor.Current :
+                        QQMusicWallpaper.NetEaseAccessibility.Read(QQMusicWallpaper.PlayerWindows.NetEaseMain());
+                    return result != null && live?.IsLyrics == true && live.Window == page.Window && live.AlbumCover == page.AlbumCover &&
+                        live.UseDomainColors == page.UseDomainColors ? result : null;
+                }, sample => QQMusicWallpaper.PlaybackAccent.NetEase.AcceptGradient(sample.Color, sample.GradientEnd));
         }
 
         public void RequestBeginWallpaperSession() { Post(BeginWallpaperSession); }
@@ -215,6 +230,7 @@ namespace QQMusicWallpaperThemeSync
                         darkApps = preferences.DarkApps;
                         palette = preferences.Palette;
                         officePreferences = preferences.Copy();
+                        SelectSampleSource();
                         explorerPreferences = explorer.Copy();
                         if (!wasEnabled && enabled && wallpaperSessionActive) ThemeRegistry.Backup(backupPath);
                         SaveSettings();
@@ -394,7 +410,7 @@ namespace QQMusicWallpaperThemeSync
                 {
                     bool playback = QQMusicWallpaper.ThemePaletteColors.UsesPlaybackColor(palette);
                     var sample = playback || (wallpaperSessionActive && matchBrightness) ? samples.Read() : null;
-                    Color cached = currentPlayer == QQMusicWallpaper.WallpaperPlayer.NetEase ?
+                    Color cached = samplePlayer == QQMusicWallpaper.WallpaperPlayer.NetEase ?
                         QQMusicWallpaper.PlaybackAccent.NetEase.LastSampledColor : QQMusicWallpaper.PlaybackAccent.LastSampledColor;
                     Color color = playback ? (sample == null ? cached : sample.Color) : QQMusicWallpaper.ThemePaletteColors.Resolve(palette, 0);
                     // Follow native lyric foreground contrast independently of accent color.

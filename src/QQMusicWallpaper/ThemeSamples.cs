@@ -7,8 +7,10 @@ namespace QQMusicWallpaper;
 internal sealed class ThemeSample
 {
     internal readonly Color Color;
+    internal readonly Color GradientEnd;
     internal readonly double Brightness;
-    internal ThemeSample(Color color, double brightness) { Color = color; Brightness = brightness; }
+    internal ThemeSample(Color color, double brightness, Color gradientEnd = default(Color))
+    { Color = color; Brightness = brightness; GradientEnd = gradientEnd; }
 }
 
 // Keep one property read outstanding, outside the appearance UI thread.

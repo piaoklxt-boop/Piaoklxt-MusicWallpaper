@@ -369,6 +369,7 @@ internal sealed partial class WallpaperContext : ApplicationContext
 		CleanupOrphanedRenderers();
 		rendererJob = CreateRendererJob();
 		window = new HiddenWindow(OnHotkey, ExecuteCommand);
+        playbackKeysEnabled = ThemePreferences.Load(Path.Combine(AppPaths.ThemeDirectory, "theme-sync.ini")).PlaybackKeys;
         netEaseEvents = new NetEasePageEvents(netEase.StructureHint);
         netEase.PageChanged += OnNetEasePageChanged;
 		volumeOverlay = new VolumeOverlayForm();
@@ -563,7 +564,11 @@ internal sealed partial class WallpaperContext : ApplicationContext
                 if (error != null) { completed(error); return; }
                 RendererAppearance.Apply(rendererProcess, explorer);
                 OperationLog.Record(OperationKind.SettingsApply, "renderer-posted");
-                context.RequestApply(theme, explorer, completed);
+                context.RequestApply(theme, explorer, result =>
+                {
+                    if (string.IsNullOrEmpty(result)) playbackKeysEnabled = theme.PlaybackKeys;
+                    completed(result);
+                });
             });
         };
         PresentControlPanel();
@@ -1171,6 +1176,8 @@ internal sealed partial class WallpaperContext : ApplicationContext
 
 	private void StopRenderer()
 	{
+		Interlocked.Increment(ref playbackEpoch);
+        RemovePlaybackHook();
 		RendererAppearance.Tint.SetTarget(0);
 		CancelPendingQQPopupPresentation();
 		try
@@ -2457,7 +2464,7 @@ internal sealed partial class WallpaperContext : ApplicationContext
 		{
 			window.BeginInvoke((Action)delegate
 			{
-                if (generation != playerGeneration || selectedPlayer != WallpaperPlayer.QQMusic || !IsCurrentSourceWindow()) return;
+                if (generation != playerGeneration || !enabled || !embedded || suspended || exiting || selectedPlayer != WallpaperPlayer.QQMusic || !IsCurrentSourceWindow()) return;
 				Native.GetWindowThreadProcessId(qqWindow, out var processId);
 				float applied;
 				if (processId != 0 && AudioSessionVolume.TryAdjust(processId, delta, out applied))
@@ -3328,8 +3335,19 @@ internal sealed partial class WallpaperContext : ApplicationContext
 				else
 				{
 					Interlocked.Exchange(ref lastMouseHookEventTicks, DateTime.UtcNow.Ticks);
-					Application.Run(new ApplicationContext());
-					Native.UnhookWindowsHookEx(intPtr);
+					var keys = new PlaybackKeys(() => playbackKeysEnabled && enabled && embedded && !suspended && !exiting,
+                        QueuePlaybackShortcut);
+                    var keyboard = embedded ? Native.SetWindowsHookEx(13, keys.Callback, IntPtr.Zero, 0u) : IntPtr.Zero;
+                    if (keyboard != IntPtr.Zero) Interlocked.Exchange(ref playbackHook, keyboard);
+                    if (embedded) Log("Playback shortcuts hook: " + (keyboard != IntPtr.Zero ? "ready" : "failed " + Marshal.GetLastWin32Error()));
+                    try { Application.Run(new ApplicationContext()); }
+                    finally
+                    {
+                        if (keyboard != IntPtr.Zero && Interlocked.CompareExchange(ref playbackHook, IntPtr.Zero, keyboard) == keyboard)
+                            Native.UnhookWindowsHookEx(keyboard);
+                        GC.KeepAlive(keys);
+                        Native.UnhookWindowsHookEx(intPtr);
+                    }
 				}
 				lock (mouseHookSync)
 				{

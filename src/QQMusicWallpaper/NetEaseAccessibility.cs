@@ -33,6 +33,8 @@ internal sealed class NetEasePage
     internal bool HasSongPage, Minimized;
     internal readonly Dictionary<NetEaseControl, Rectangle> Controls = new Dictionary<NetEaseControl, Rectangle>();
     internal Color ButtonFill;
+    internal Uri AlbumCover;
+    internal bool UseDomainColors;
     internal bool? Playing;
     internal string OrderMode;
     internal double? PositionFraction;
@@ -138,8 +140,8 @@ internal static class NetEaseAccessibility
     private static extern int AccessibleObjectFromWindow(IntPtr window, uint objectId, ref Guid iid,
         [MarshalAs(UnmanagedType.Interface)] out object accessible);
 
-    private static readonly string[] attributes = { "id", "data-testid", "aria-label", "role" };
-    private static readonly short[] namespaces = new short[4];
+    private static readonly string[] attributes = { "id", "data-testid", "aria-label", "role", "src" };
+    private static readonly short[] namespaces = new short[5];
     private static readonly string[] background = { "background-color", "background-image", "opacity" };
 
     internal static NetEasePage Read(IntPtr window)
@@ -357,6 +359,7 @@ internal static class NetEaseAccessibility
         internal readonly Dictionary<uint, IAccessible> ChoiceActions = new Dictionary<uint, IAccessible>();
         private static readonly string[] qualityNames = { "沉浸环绕声", "超清母带", "高清臻音", "高解析度无损", "无损", "极高", "较高", "标准" };
         private Color pluginFill;
+        private int coverCount;
         private int pluginFields;
         private int visited;
         private readonly Stopwatch watch = Stopwatch.StartNew();
@@ -399,6 +402,18 @@ internal static class NetEaseAccessibility
                 var values = new string[attributes.Length];
                 dom.NamedAttributes((ushort)attributes.Length, attributes, namespaces, values);
                 string id = values[0], test = values[1], aria = values[2];
+                if (song && values[4] == "/pub/public/assets/img/vinyl/disc.png" &&
+                    node.accParent is IAccessible disc && disc.accChildCount == 2 && HasVinylContainer(node))
+                {
+                    // The other image in this record control is the playing album cover.
+                    var sleeve = disc.get_accChild(2) as IAccessible;
+                    var image = sleeve?.accChildCount == 1 ? sleeve.get_accChild(1) as IAccessible : null;
+                    if (image != null && Convert.ToInt32(image.get_accRole(0)) == 40)
+                    {
+                        var uri = NetEaseCoverPalette.CoverUri(Attribute(image, "src"));
+                        if (uri != null) page.AlbumCover = ++coverCount == 1 ? uri : null;
+                    }
+                }
                 // The home feed, side bar, comments and individual lyric lines may contain thousands of nodes.
                 if (song && test == "tid_vinyl_commentarea")
                 {
@@ -455,6 +470,9 @@ internal static class NetEaseAccessibility
                 {
                     song = true;
                     page.HasSongPage = true;
+                    string metadata = Attribute(node, "data-log");
+                    page.UseDomainColors = metadata != null && metadata.Length <= 4096 &&
+                        System.Text.RegularExpressions.Regex.IsMatch(metadata, @"""effectid""\s*:\s*""?10441003""?\s*[,}]");
                     node.accLocation(out int x, out int y, out int width, out int height, 0);
                     page.SongViewport = new Rectangle(x, y, width, height);
                 }

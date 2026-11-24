@@ -67,6 +67,11 @@ internal static class MediaSessionCommands
         return ExecuteCore(player, processId, command, positionTicks, null, null);
     }
 
+    internal static DirectActionResult ForShortcut(WallpaperPlayer player, uint pid, MediaSessionCommand command, Func<bool> current)
+    {
+        return ExecuteCore(player, pid, command, 0, null, current);
+    }
+
     internal static DirectActionResult SeekNetEase(uint processId, double fraction, Func<bool> current)
     {
         if (!(fraction >= 0 && fraction <= 1)) return DirectActionResult.Rejected;

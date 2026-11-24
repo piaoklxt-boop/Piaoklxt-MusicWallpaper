@@ -43,6 +43,8 @@ internal sealed class AppearanceSurfaces : IDisposable
     private readonly LyricsPageProbe lyricsPage;
     private DateTime nextErrorLog;
     private Bitmap field;
+    private Color fieldStart, fieldEnd;
+    private ThemeTone fieldTone;
     private readonly Func<IntPtr, SurfaceAppearanceState, SurfaceKind> identify;
     private readonly SurfaceMotionEvents motion;
     private readonly RendererTintChannel tint;
@@ -115,10 +117,17 @@ internal sealed class AppearanceSurfaces : IDisposable
         bool needsField = qqEnabled || surfaces.Count > qqSources;
         if (flowing && needsField)
         {
-            Bitmap old = field;
-            field = ThemePaletteColors.CreateField(current.Theme.Palette, seconds, current.Accent, current.Theme.Tone);
-            foreach (var surface in surfaces.Values) surface.Field = surface.Kind == SurfaceKind.QQMusic && !qqEnabled ? null : field;
-            if (old != null) old.Dispose();
+            Color end = current.Theme.Palette == ThemePalette.MonochromeGradient &&
+                current.Theme.ColorPlayer(current.Player) == WallpaperPlayer.NetEase ?
+                PlaybackAccent.NetEase.GradientEnd(current.Accent) : Color.Empty;
+            if (field == null || end.IsEmpty || fieldStart != current.Accent || fieldEnd != end || fieldTone != current.Theme.Tone)
+            {
+                var old = field;
+                field = ThemePaletteColors.CreateField(current.Theme.Palette, seconds, current.Accent, current.Theme.Tone, end);
+                fieldStart = current.Accent; fieldEnd = end; fieldTone = current.Theme.Tone;
+                foreach (var surface in surfaces.Values) surface.Field = surface.Kind == SurfaceKind.QQMusic && !qqEnabled ? null : field;
+                if (old != null) old.Dispose();
+            }
         }
         if (current.Active && qqEnabled && flowing) tint.ApplyField(field, current.Theme.QQMusicTint);
         else tint.Apply(QQMusicTint.Resolve(current.Theme, current.Accent, current.Active && qqEnabled));

@@ -14,7 +14,10 @@ internal sealed class ThemePreview : Control
     internal ThemePalette Palette;
     internal ThemeTone Tone;
     internal WallpaperPlayer Player;
-    private Color PlayerAccent { get { return Player == WallpaperPlayer.NetEase ? PlaybackAccent.NetEase.LastSampledColor : PlaybackAccent.LastSampledColor; } }
+    internal ThemeColorSource ColorSource;
+    internal WallpaperPlayer SourcePlayer => ColorSource == ThemeColorSource.CurrentPlayer ? Player :
+        (ColorSource == ThemeColorSource.NetEase ? WallpaperPlayer.NetEase : WallpaperPlayer.QQMusic);
+    private Color PlayerAccent { get { return SourcePlayer == WallpaperPlayer.NetEase ? PlaybackAccent.NetEase.LastSampledColor : PlaybackAccent.LastSampledColor; } }
     internal ThemePreview()
     {
         Name = "ThemePreview"; Height = 132; Dock = DockStyle.Top;
@@ -35,13 +38,14 @@ internal sealed class ThemePreview : Control
         if (accent.IsEmpty && ThemePaletteColors.UsesPlaybackColor(Palette))
         {
             e.Graphics.Clear(SystemColors.Control);
-            TextRenderer.DrawText(e.Graphics, "等待读取歌词页颜色属性", Font, ClientRectangle,
+            TextRenderer.DrawText(e.Graphics, "等待播放器配色", Font, ClientRectangle,
                 SystemColors.ControlText, TextFormatFlags.HorizontalCenter | TextFormatFlags.VerticalCenter);
             return;
         }
         if (ThemePaletteColors.IsFlowing(Palette))
         {
-            using (var bitmap = ThemePaletteColors.CreateField(Palette, clock.Elapsed.TotalSeconds, accent, Tone))
+            using (var bitmap = ThemePaletteColors.CreateField(Palette, clock.Elapsed.TotalSeconds, accent, Tone,
+                SourcePlayer == WallpaperPlayer.NetEase ? PlaybackAccent.NetEase.GradientEnd(accent) : Color.Empty))
             using (var attributes = new System.Drawing.Imaging.ImageAttributes())
             {
                 e.Graphics.InterpolationMode = InterpolationMode.HighQualityBilinear;

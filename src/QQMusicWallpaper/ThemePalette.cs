@@ -22,9 +22,10 @@ internal static class ThemePaletteColors
         return Color.FromArgb((int)(color.R * keep), (int)(color.G * keep), (int)(color.B * keep));
     }
 
-    internal static Bitmap CreateField(ThemePalette palette, double seconds, Color accent, ThemeTone tone)
+    internal static Bitmap CreateField(ThemePalette palette, double seconds, Color accent, ThemeTone tone, Color gradientEnd = default(Color))
     {
-        Bitmap field = CreateField(palette, seconds, accent);
+        Bitmap field = palette == ThemePalette.MonochromeGradient && !accent.IsEmpty && !gradientEnd.IsEmpty ?
+            CoverField(accent, gradientEnd) : CreateField(palette, seconds, accent);
         if (tone != ThemeTone.Original)
             for (int y = 0; y < field.Height; y++) for (int x = 0; x < field.Width; x++)
                 field.SetPixel(x, y, ApplyTone(field.GetPixel(x, y), tone));
@@ -73,6 +74,20 @@ internal static class ThemePaletteColors
                 sum += weight; r += colors[i].R * weight; g += colors[i].G * weight; b += colors[i].B * weight;
             }
             bitmap.SetPixel(x, y, Color.FromArgb((int)(r / sum), (int)(g / sum), (int)(b / sum)));
+        }
+        return bitmap;
+    }
+
+    private static Bitmap CoverField(Color first, Color last)
+    {
+        var bitmap = new Bitmap(64, 40);
+        for (int x = 0; x < bitmap.Width; x++)
+        {
+            // The primary color sits behind the lyrics on the right.
+            double t = 1.0 - (double)x / (bitmap.Width - 1);
+            var color = Color.FromArgb((int)Math.Round(first.R + (last.R - first.R) * t),
+                (int)Math.Round(first.G + (last.G - first.G) * t), (int)Math.Round(first.B + (last.B - first.B) * t));
+            for (int y = 0; y < bitmap.Height; y++) bitmap.SetPixel(x, y, color);
         }
         return bitmap;
     }

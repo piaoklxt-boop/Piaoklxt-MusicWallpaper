@@ -24,11 +24,13 @@ internal sealed class ControlPanelForm : Form
     private readonly TrackBar gray = Slider("AcrylicGray", 0, 200);
     private readonly TrackBar headerTint = Slider("HeaderTint", 0, 100);
     private readonly ComboBox header = new ComboBox { Name = "HeaderStyle", DropDownStyle = ComboBoxStyle.DropDownList, Dock = DockStyle.Top };
+    private readonly ComboBox colorSource = new ComboBox { Name = "ThemeColorSource", DropDownStyle = ComboBoxStyle.DropDownList, Dock = DockStyle.Top };
     private readonly ComboBox palette = new ComboBox { Name = "ThemePalette", DropDownStyle = ComboBoxStyle.DropDownList, Dock = DockStyle.Top };
     private readonly ComboBox tone = new ComboBox { Name = "ThemeTone", DropDownStyle = ComboBoxStyle.DropDownList, Dock = DockStyle.Top };
     private readonly CheckBox general = Check("GeneralApps", "其他普通应用窗口使用主题效果");
     private readonly TrackBar generalTint = Slider("GeneralTint", 0, 45);
     private readonly CheckBox qqMusic = Check("QQMusic", "QQ 音乐跟随统一主题配色");
+    private readonly CheckBox playbackKeys = Check("PlaybackKeys", "启用全局播放快捷键");
     private readonly CheckBox lyricsOnly = Check("LyricsOnly", "仅在歌词界面配色");
     private readonly TrackBar qqMusicTint = Slider("QQMusicTint", 0, 45);
     private readonly CheckBox taskbarColors = Check("TaskbarColors", "任务栏叠加主题配色（含炫彩与渐变）");
@@ -79,7 +81,7 @@ internal sealed class ControlPanelForm : Form
         ShowIcon = false;
         FormClosed += delegate { OperationLog.Record(OperationKind.ControlPanel, "closed"); };
         BackColor = Color.FromArgb(244, 247, 248);
-        foreach (var combo in new[] { header, palette, tone, playerChoice })
+        foreach (var combo in new[] { header, palette, colorSource, tone, playerChoice })
         {
             combo.Margin = new Padding(0, 4, 0, 12);
             combo.MinimumSize = new Size(0, combo.PreferredHeight);
@@ -114,6 +116,8 @@ internal sealed class ControlPanelForm : Form
         playerChoice.SelectedIndex = 0;
         playerChoice.SelectionChangeCommitted += delegate { PlayerRequested?.Invoke((WallpaperPlayer)playerChoice.SelectedIndex); };
         Add(qqPage.Item2, playerChoice);
+        Add(qqPage.Item2, playbackKeys);
+        Add(qqPage.Item2, Hint("壁纸运行时，按住 Ctrl + Alt：空格播放或暂停，A / D 上一首或下一首，W / S 增减音量。"));
         Add(qqPage.Item2, qqMusic);
         Add(qqPage.Item2, lyricsOnly);
         Add(qqPage.Item2, SliderRow("颜色强度", qqMusicTint, "%"));
@@ -152,8 +156,12 @@ internal sealed class ControlPanelForm : Form
         var t = themePage.Item2;
         Add(t, follow);
         Add(t, Hint("控制动态配色。各应用的渲染范围与亚克力材质在对应页面设置。"));
-        palette.Items.AddRange(new object[] { "单色 · 播放／暂停键", "中性灰蓝", "暖色炫彩", "冷色炫彩", "全色炫彩", "渐变单色 · 播放／暂停键" });
+        Add(t, Section("配色效果"));
+        palette.Items.AddRange(new object[] { "单色", "中性灰蓝", "暖色炫彩", "冷色炫彩", "全色炫彩", "渐变" });
         Add(t, palette);
+        Add(t, Section("单色与渐变的配色来源"));
+        colorSource.Items.AddRange(new object[] { "跟随当前壁纸播放器", "跟随 QQ 音乐", "跟随网易云音乐" });
+        Add(t, colorSource);
         Add(t, Section("配色明暗"));
         tone.Items.AddRange(new object[] { "原色 · 保持配色亮度", "浅色 · 明亮柔和", "深色 · 深沉低亮" });
         Add(t, tone);
@@ -196,9 +204,10 @@ internal sealed class ControlPanelForm : Form
         Controls.Add(root);
         AcceptButton = apply;
         CancelButton = close;
-        foreach (var c in new[] { follow, shell, brightness, dark, explorerEnabled, sidebar, files, taskbar, extendBottom, word, excel, powerpoint, officeInterface, officeContent, general, taskbarColors, folderSizes, qqMusic, lyricsOnly }) c.CheckedChanged += delegate { MarkDirty(); };
+        foreach (var c in new[] { follow, shell, brightness, dark, explorerEnabled, sidebar, files, taskbar, extendBottom, word, excel, powerpoint, officeInterface, officeContent, general, taskbarColors, folderSizes, qqMusic, lyricsOnly, playbackKeys }) c.CheckedChanged += delegate { MarkDirty(); };
         foreach (var c in new[] { transparency, gray, headerTint, taskbarTransparency, edgeDepth, officeTint, generalTint, qqMusicTint }) c.ValueChanged += delegate { MarkDirty(); };
-        palette.SelectedIndexChanged += delegate { UpdatePreview(); MarkDirty(); };
+        palette.SelectedIndexChanged += delegate { UpdateAvailability(); UpdatePreview(); MarkDirty(); };
+        colorSource.SelectedIndexChanged += delegate { UpdatePreview(); MarkDirty(); };
         tone.SelectedIndexChanged += delegate { UpdatePreview(); MarkDirty(); };
         header.SelectedIndexChanged += delegate { MarkDirty(); };
         apply.Click += delegate { Apply(); };
@@ -267,9 +276,11 @@ internal sealed class ControlPanelForm : Form
         files.Checked = explorer.FileAreaAcrylic;
         transparency.Value = explorer.Transparency; gray.Value = explorer.TintGray;
         header.SelectedIndex = (int)explorer.HeaderStyle; headerTint.Value = explorer.HeaderTint;
+        colorSource.SelectedIndex = (int)theme.ColorSource;
         palette.SelectedIndex = (int)theme.Palette;
         tone.SelectedIndex = (int)theme.Tone;
         general.Checked = theme.GeneralApps; generalTint.Value = theme.GeneralTint; taskbarColors.Checked = theme.TaskbarColors;
+        playbackKeys.Checked = theme.PlaybackKeys;
         lyricsOnly.Checked = theme.LyricsOnly; qqMusic.Checked = theme.QQMusic; qqMusicTint.Value = theme.QQMusicTint;
         UpdatePreview();
         word.Checked = theme.Word; excel.Checked = theme.Excel; powerpoint.Checked = theme.PowerPoint;
@@ -284,6 +295,7 @@ internal sealed class ControlPanelForm : Form
     private void UpdateAvailability()
     {
         shell.Enabled = palette.Enabled = tone.Enabled = general.Enabled = taskbarColors.Enabled = follow.Checked;
+        colorSource.Enabled = follow.Checked && ThemePaletteColors.UsesPlaybackColor((ThemePalette)palette.SelectedIndex);
         brightness.Enabled = follow.Checked;
         generalTint.Enabled = follow.Checked && general.Checked;
         qqMusic.Enabled = follow.Checked;
@@ -299,16 +311,12 @@ internal sealed class ControlPanelForm : Form
     {
         preview.Palette = (ThemePalette)Math.Max(0, palette.SelectedIndex);
         preview.Tone = (ThemeTone)Math.Max(0, tone.SelectedIndex);
+        preview.ColorSource = (ThemeColorSource)Math.Max(0, colorSource.SelectedIndex);
         preview.Invalidate();
-        if (preview.Player == WallpaperPlayer.NetEase && ThemePaletteColors.UsesPlaybackColor(preview.Palette))
-        {
-            paletteHint.Text = (palette.SelectedIndex == 5 ? "渐变基色取自网易云歌词页播放键。" : "单色取自网易云歌词页播放键的填充色。") +
-                "读不到时沿用上次确认的颜色，首次使用显示壁纸原画。";
-            return;
-        }
-        paletteHint.Text = palette.SelectedIndex == 5 ? "同一基色从深色到浅色流动，亮度范围 30%–100%；基色取播放／暂停键。" :
-            palette.SelectedIndex >= 2 ? "多种高饱和颜色同时游动、交融，伴随明显的深浅变化。" :
-            palette.SelectedIndex == 0 ? "读取歌词页共享高亮色属性；播放键隐藏时仍可更新。" : "固定的灰蓝配色；亚克力透明度在各应用页设置。";
+        if (ThemePaletteColors.UsesPlaybackColor(preview.Palette))
+            paletteHint.Text = preview.SourcePlayer == WallpaperPlayer.NetEase ?
+                "跟随网易云歌词页的专辑封面配色。暂时读不到时沿用上次确认的颜色。" : "跟随 QQ 音乐的主题色。";
+        else paletteHint.Text = palette.SelectedIndex == 1 ? "固定灰蓝配色。" : "多种颜色在同一区域内流动。";
     }
     private void MarkDirty()
     {
@@ -325,11 +333,11 @@ internal sealed class ControlPanelForm : Form
             ";tint=" + headerTint.Value + ";follow=" + follow.Checked + ";shell=" + shell.Checked +
             ";brightness=" + brightness.Checked + ";dark=" + dark.Checked + ";palette=" + palette.SelectedIndex +
             ";tone=" + tone.SelectedIndex + ";general=" + general.Checked + ";generalTint=" + generalTint.Value + ";taskbarColors=" + taskbarColors.Checked +
-            ";qqMusic=" + qqMusic.Checked + ";lyricsOnly=" + lyricsOnly.Checked + ";qqMusicTint=" + qqMusicTint.Value +
+            ";playbackKeys=" + playbackKeys.Checked + ";qqMusic=" + qqMusic.Checked + ";lyricsOnly=" + lyricsOnly.Checked + ";qqMusicTint=" + qqMusicTint.Value +
             ";taskbar=" + taskbar.Checked + ";taskbarTransparency=" + taskbarTransparency.Value + ";edge=" + extendBottom.Checked + ";depth=" + edgeDepth.Value;
     }
     internal ExplorerAppearanceSettings ReadExplorer() { return new ExplorerAppearanceSettings { FolderSizes = folderSizes.Checked, Enabled = explorerEnabled.Checked, Transparency = transparency.Value, TintGray = gray.Value, SidebarAcrylic = sidebar.Checked, FileAreaAcrylic = files.Checked, HeaderStyle = (ExplorerHeaderStyle)header.SelectedIndex, HeaderTint = headerTint.Value, TaskbarAcrylic = taskbar.Checked, TaskbarTransparency = taskbarTransparency.Value, ExtendBottom = extendBottom.Checked, EdgeDepth = edgeDepth.Value }; }
-    internal ThemePreferences ReadTheme() { return new ThemePreferences { Enabled = follow.Checked, ColorizeShell = shell.Checked, MatchBrightness = brightness.Checked, DarkApps = dark.Checked, Palette = (ThemePalette)palette.SelectedIndex, Tone = (ThemeTone)tone.SelectedIndex, GeneralApps = general.Checked, GeneralTint = generalTint.Value, QQMusic = qqMusic.Checked, LyricsOnly = lyricsOnly.Checked, QQMusicTint = qqMusicTint.Value, TaskbarColors = taskbarColors.Checked, Word = word.Checked, Excel = excel.Checked, PowerPoint = powerpoint.Checked, OfficeInterface = officeInterface.Checked, OfficeContent = officeContent.Checked, OfficeTint = officeTint.Value }; }
+    internal ThemePreferences ReadTheme() { return new ThemePreferences { Enabled = follow.Checked, ColorizeShell = shell.Checked, MatchBrightness = brightness.Checked, DarkApps = dark.Checked, Palette = (ThemePalette)palette.SelectedIndex, ColorSource = (ThemeColorSource)colorSource.SelectedIndex, Tone = (ThemeTone)tone.SelectedIndex, GeneralApps = general.Checked, GeneralTint = generalTint.Value, QQMusic = qqMusic.Checked, LyricsOnly = lyricsOnly.Checked, PlaybackKeys = playbackKeys.Checked, QQMusicTint = qqMusicTint.Value, TaskbarColors = taskbarColors.Checked, Word = word.Checked, Excel = excel.Checked, PowerPoint = powerpoint.Checked, OfficeInterface = officeInterface.Checked, OfficeContent = officeContent.Checked, OfficeTint = officeTint.Value }; }
     private void Apply()
     {
         if (applying || ApplyRequested == null) return;

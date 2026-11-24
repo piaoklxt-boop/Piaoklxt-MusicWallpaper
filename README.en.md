@@ -1,6 +1,6 @@
 # Piaoklxt-MusicWallpaper
 
-Local candidate v1.6.18 adds a manual choice between QQ Music and NetEase Cloud Music in the player tab or the tray menu. Start NetEase in accessibility mode from that menu and select a song to enable the lyrics wallpaper. Single-color mode uses a confirmed lyrics play-button fill when available. Closing NetEase restores the Windows desktop. The optional `optional/netease-lyrics-fill.plugin` reads the actual CSS button fill in a user-selected compatible plugin host. Stock playback controls work independently.
+Local candidate v1.7.0 supports QQ Music and NetEase Cloud Music. Select the wallpaper player in the player tab or tray. Start NetEase in accessibility mode from the tray and open a song. The theme panel offers solid, gradient and multicolor modes. Solid and gradient can follow the selected wallpaper player or a fixed color source. NetEase supplies the lyrics-side color and the left-to-right gradient through the album artwork bound to the native lyrics view. If unavailable, the last confirmed pair is reused, or the original image is shown on first use.
 
 v1.4.0 adds automatic virtual-desktop pinning, Explorer folder sizes, native lyric colors and media commands, plus broader app themes and smoother window movement.
 
@@ -45,6 +45,7 @@ No compiler, SDK, runtime setup, or manual configuration is required. QQ Music i
 
 ## Controls
 
+- Hold `Ctrl+Alt` while the wallpaper is active. Space toggles playback, A/D select the previous/next track, and W/S raise/lower the rendered player's volume by five percentage points. The player tab can disable these global shortcuts.
 - `Ctrl+Alt+U`: show or hide the desktop wallpaper.
 - The first tray action pauses the wallpaper and restores QQ Music, or enables the wallpaper again. These share one state-aware entry.
 - Double-click the tray icon or choose Control panel to configure theme sync, Explorer acrylic transparency and brightness, independent file-area/navigation acrylic, and header appearance. Apply saves preferences across restarts and runtime updates.

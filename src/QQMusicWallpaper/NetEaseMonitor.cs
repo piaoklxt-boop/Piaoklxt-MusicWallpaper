@@ -19,6 +19,7 @@ internal sealed class NetEaseMonitor
     private int generation;
     private bool busy, opened, allowOpen, pendingToolbar;
     private int pendingInputDelay;
+    private bool pendingStructure;
     private long next, completed, nextHint, nextToolbarHint;
     private NetEasePage page;
 
@@ -30,7 +31,7 @@ internal sealed class NetEaseMonitor
     {
         lock (gate)
         {
-            pendingInputDelay = 0; pendingToolbar = false;
+            pendingInputDelay = 0; pendingToolbar = false; pendingStructure = false;
             hiddenWindow = IntPtr.Zero; hiddenPid = sourcePid = 0;
             source = IntPtr.Zero; generation++; page = null; opened = false; allowOpen = false; next = nextHint = nextToolbarHint = 0;
         }
@@ -94,7 +95,9 @@ internal sealed class NetEaseMonitor
         lock (gate)
         {
             long now = clock.ElapsedMilliseconds;
-            if (source != window || source == IntPtr.Zero || busy || now < nextHint) return;
+            if (source != window || source == IntPtr.Zero) return;
+            if (busy) { pendingStructure = true; return; }
+            if (now < nextHint) return;
             nextHint = now + 450;
             StartScan(window, 45);
         }
@@ -158,7 +161,12 @@ internal sealed class NetEaseMonitor
             try
             {
                 if (delay != 0) Thread.Sleep(delay);
-                lock (gate) { if (generation != epoch) return; }
+                lock (gate)
+                {
+                    if (generation != epoch) return;
+                    // The read covers events received before it starts. Events during it need one later snapshot.
+                    pendingStructure = false;
+                }
                 NetEasePage result = read(window);
                 bool confirmPage;
                 lock (gate)
@@ -222,6 +230,12 @@ internal sealed class NetEaseMonitor
                         // Chromium can expose the buttons after its first animation frame.
                         // One confirmation also covers the pointer coming to rest.
                         StartScan(source, 140);
+                    else if (pendingStructure && source != IntPtr.Zero)
+                    {
+                        int settle = (int)Math.Max(100, Math.Min(450, nextHint - clock.ElapsedMilliseconds));
+                        nextHint = clock.ElapsedMilliseconds + settle + 450;
+                        StartScan(source, settle);
+                    }
                 }
             }
         });

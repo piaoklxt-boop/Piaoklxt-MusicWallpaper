@@ -38,17 +38,21 @@ internal sealed class RendererTintChannel
     private int? sent;
     private DateTime nextDiscovery;
     private DateTime nextField;
+    private Bitmap lastField;
+    private int lastStrength;
+    private IntPtr lastFieldWindow;
 
     internal RendererTintChannel(Func<uint, IntPtr> find) { this.find = find; }
     internal void SetTarget(uint processId)
     {
-        lock (gate) { pid = processId; window = IntPtr.Zero; sent = null; nextDiscovery = nextField = DateTime.MinValue; }
+        lock (gate) { pid = processId; window = IntPtr.Zero; lastField = null; sent = null; nextDiscovery = nextField = DateTime.MinValue; }
     }
     internal void Apply(int argb)
     {
         lock (gate)
         {
             if (!FindTarget()) return;
+            lastField = null;
             if (sent == argb) return;
             if (Native.PostMessage(window, Message, new IntPtr(argb), IntPtr.Zero)) sent = argb;
             else { window = IntPtr.Zero; sent = null; }
@@ -79,6 +83,7 @@ internal sealed class RendererTintChannel
         lock (gate)
         {
             if (DateTime.UtcNow < nextField || !FindTarget()) return false;
+            if (lastField == field && lastStrength == strength && lastFieldWindow == window) return true;
             byte[] bytes = EncodeField(field, strength);
             IntPtr memory = Marshal.AllocHGlobal(bytes.Length);
             try
@@ -89,6 +94,9 @@ internal sealed class RendererTintChannel
                 // Fixed 10 KB generated color map; never a captured image. A
                 // busy renderer gets a cooldown instead of blocking every tick.
                 bool ok = SendField(window, 0x4A, IntPtr.Zero, ref packet, 2, 10, out result) != IntPtr.Zero && result != UIntPtr.Zero;
+                lastField = ok ? field : null;
+                lastStrength = strength;
+                lastFieldWindow = window;
                 sent = null; // Switching back to solid must replace the field.
                 if (!ok) nextField = DateTime.UtcNow.AddSeconds(1);
                 return ok;

@@ -105,6 +105,84 @@ internal static class NetEaseRegression
             Require(NetEaseAccessibility.ParseButtonBackground("#102030", "none", "0.4").IsEmpty);
             Require(NetEaseAccessibility.ParseButtonBackground("#102030", "", "").IsEmpty);
         });
+        run("Queued global transport targets the rendered source and drops commands on suspension", () =>
+        {
+            using var source = new Form();
+            var hwnd = source.Handle;
+            Native.GetWindowThreadProcessId(hwnd, out uint pid);
+            foreach (var player in new[] { WallpaperPlayer.NetEase, WallpaperPlayer.QQMusic })
+            {
+                var controller = (WallpaperContext)FormatterServices.GetUninitializedObject(typeof(WallpaperContext));
+                GC.SuppressFinalize(controller);
+                Program.SetField(controller, "selectedPlayer", player);
+                Program.SetField(controller, "enabled", true);
+                Program.SetField(controller, "embedded", true);
+                Program.SetField(controller, "playbackKeysEnabled", true);
+                Program.SetField(controller, "qqWindow", hwnd);
+                Program.SetField(controller, "qqWindowProcessIdSource", hwnd);
+                Program.SetField(controller, "qqWindowProcessId", pid);
+                Program.SetField(controller, "pendingPlaybackKeys", new System.Collections.Generic.Queue<Action>());
+                using var arrived = new ManualResetEvent(false);
+                using var release = new ManualResetEvent(false);
+                using var finished = new ManualResetEvent(false);
+                var commands = new System.Collections.Generic.List<MediaSessionCommand>();
+                bool identity = true, stillCurrent = true;
+                Func<WallpaperPlayer, uint, MediaSessionCommand, Func<bool>, DirectActionResult> media =
+                    (target, owner, command, current) =>
+                    {
+                        identity &= target == player && owner == pid && current();
+                        commands.Add(command);
+                        if (command == MediaSessionCommand.Next)
+                        {
+                            arrived.Set(); release.WaitOne(2000); stillCurrent = current(); finished.Set();
+                        }
+                        return DirectActionResult.Delivered;
+                    };
+                Program.SetField(controller, "shortcutMedia", media);
+                foreach (var key in new[] { Keys.Space, Keys.A, Keys.D, Keys.Space })
+                    Program.Invoke(controller, "QueuePlaybackShortcut", key);
+                try { Require(arrived.WaitOne(2000)); Program.SetField(controller, "suspended", true); }
+                finally { release.Set(); }
+                Require(finished.WaitOne(2000));
+                Require(SpinWait.SpinUntil(() => !(bool)typeof(WallpaperContext).GetField("processingPlaybackKeys",
+                    System.Reflection.BindingFlags.Instance | System.Reflection.BindingFlags.NonPublic).GetValue(controller), 2000));
+                Require(identity && !stillCurrent && commands.Count == 3 && commands[0] == MediaSessionCommand.Toggle &&
+                    commands[1] == MediaSessionCommand.Previous && commands[2] == MediaSessionCommand.Next);
+            }
+        });
+        run("Playback shortcuts consume one exact chord per press only while active", () =>
+        {
+            bool active = false;
+            var sent = new System.Collections.Generic.List<Keys>();
+            var keys = new PlaybackKeys(() => active, sent.Add);
+            foreach (var key in new[] { Keys.Space, Keys.A, Keys.D, Keys.W, Keys.S })
+            {
+                active = false;
+                Require(!keys.Handle(key, true, true) && !keys.Handle(key, false, false));
+                active = true;
+                Require(!keys.Handle(key, true, false) && keys.Handle(key, true, true) && keys.Handle(key, true, true));
+                Require(keys.Handle(key, false, false) && !keys.Handle(key, false, false));
+            }
+            Require(sent.Count == 5 && !keys.Handle(Keys.Q, true, true));
+            Require(WallpaperContext.ShortcutCommand(sent[0]) == MediaSessionCommand.Toggle &&
+                WallpaperContext.ShortcutCommand(sent[1]) == MediaSessionCommand.Previous &&
+                WallpaperContext.ShortcutCommand(sent[2]) == MediaSessionCommand.Next &&
+                WallpaperContext.ShortcutVolume(sent[3]) == 120 && WallpaperContext.ShortcutVolume(sent[4]) == -120);
+        });
+        run("NetEase follows the album resource's lyrics-side color and both native gradient edges", () =>
+        {
+            const string header = "V:0.3|M:f0b818;f0b818|L:e8b000;abcd00|R:3060b0;0011ff";
+            var sample = NetEaseCoverPalette.FromHeader(header, true);
+            var right = Color.FromArgb(48, 96, 176);
+            var left = Color.FromArgb(232, 176, 0);
+            Require(sample.Color == right && sample.GradientEnd == left);
+            Require(NetEaseCoverPalette.FromHeader(header, false).Color == Color.FromArgb(0, 17, 255));
+            using var field = ThemePaletteColors.CreateField(ThemePalette.MonochromeGradient, 0, right, ThemeTone.Original, left);
+            Require(field.GetPixel(0, 0) == left && field.GetPixel(63, 39) == right);
+            Require(NetEaseCoverPalette.FromHeader("M:aaaaaa;aaaaaa", true) == null &&
+                NetEaseCoverPalette.FromHeader(header+"|R:ffffff;ffffff", true) == null &&
+                NetEaseCoverPalette.CoverUri("https://example.org/album.jpg") == null);
+        });
         run("Switching players updates single-color guidance on an open control panel", () =>
         {
             foreach (var palette in new[] { ThemePalette.Artwork, ThemePalette.MonochromeGradient })
@@ -115,7 +193,14 @@ internal static class NetEaseRegression
                 form.SetPlayer(WallpaperPlayer.QQMusic);
                 string qq = hint.Text;
                 form.SetPlayer(WallpaperPlayer.NetEase);
-                Require(hint.Text.Contains("网易云歌词页播放键") && hint.Text.Contains("上次确认"));
+                Require(hint.Text.Contains("专辑封面配色") && hint.Text.Contains("上次确认"));
+                var source = (ComboBox)form.Controls.Find("ThemeColorSource", true)[0];
+                source.SelectedIndex = (int)ThemeColorSource.QQMusic;
+                Require(hint.Text == qq && form.ReadTheme().ColorPlayer(WallpaperPlayer.NetEase) == WallpaperPlayer.QQMusic);
+                source.SelectedIndex = (int)ThemeColorSource.NetEase;
+                form.SetPlayer(WallpaperPlayer.QQMusic);
+                Require(hint.Text.Contains("专辑封面配色") && form.ReadTheme().ColorPlayer(WallpaperPlayer.QQMusic) == WallpaperPlayer.NetEase);
+                source.SelectedIndex = (int)ThemeColorSource.CurrentPlayer;
                 form.SetPlayer(WallpaperPlayer.QQMusic);
                 Require(hint.Text == qq);
             }
@@ -308,6 +393,37 @@ internal static class NetEaseRegression
                 Require(reads == 5 && monitor.Latest(window)?.IsLyrics == false);
             }
             finally { monitor.Reset(); }
+        });
+        run("NetEase rechecks an ordinary page after a structure event races a lyrics read", () =>
+        {
+            var source = new IntPtr(119);
+            var lyric = new NetEasePage { Window = source, HasSongPage = true };
+            lyric.Controls.Add(NetEaseControl.Lyrics, new Rectangle(0, 0, 100, 100));
+            var ordinary = new NetEasePage { Window = source };
+            ordinary.Controls.Add(NetEaseControl.OpenLyrics, new Rectangle(0, 0, 20, 20));
+            using var entered = new ManualResetEvent(false);
+            using var release = new ManualResetEvent(false);
+            int reads = 0, changes = 0;
+            var monitor = new NetEaseMonitor(h =>
+            {
+                int pass = Interlocked.Increment(ref reads);
+                if (pass == 2) { entered.Set(); release.WaitOne(2000); }
+                return pass < 3 ? lyric : ordinary;
+            }, (h, c, f) => false);
+            monitor.PageChanged += () => Interlocked.Increment(ref changes);
+            try
+            {
+                monitor.Request(source, false);
+                Require(SpinWait.SpinUntil(() => monitor.Latest(source)?.IsLyrics == true, 1200));
+                monitor.StructureHint(source);
+                Require(entered.WaitOne(1200));
+                for (int i = 0; i < 40; i++) monitor.StructureHint(source);
+                release.Set();
+                Require(SpinWait.SpinUntil(() => monitor.Latest(source)?.IsLyrics == false, 1100));
+                Thread.Sleep(550);
+                Require(reads == 3 && changes == 2);
+            }
+            finally { release.Set(); monitor.Reset(); }
         });
         run("NetEase single hover survives an in-flight read and a late native toolbar", () =>
         {

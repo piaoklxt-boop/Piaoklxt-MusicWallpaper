@@ -6,6 +6,8 @@ using System.Text.RegularExpressions;
 
 namespace QQMusicWallpaper;
 
+internal enum ThemeColorSource { CurrentPlayer, QQMusic, NetEase }
+
 internal sealed class ThemePreferences
 {
     public bool Enabled = true;
@@ -14,6 +16,14 @@ internal sealed class ThemePreferences
     public bool DarkApps = true;
     public ThemePalette Palette;
     public ThemeTone Tone;
+    public ThemeColorSource ColorSource;
+    public bool PlaybackKeys = true;
+
+    internal WallpaperPlayer ColorPlayer(WallpaperPlayer selected)
+    {
+        return ColorSource == ThemeColorSource.NetEase ? WallpaperPlayer.NetEase :
+            ColorSource == ThemeColorSource.QQMusic ? WallpaperPlayer.QQMusic : selected;
+    }
     public bool GeneralApps = true;
     public int GeneralTint = 22;
     public bool QQMusic = true;
@@ -37,6 +47,8 @@ internal sealed class ThemePreferences
         value.ColorizeShell = AppearanceIni.ReadInt(text, "ColorizeShell", 1, 0, 1) == 1;
         value.DarkApps = AppearanceIni.ReadInt(text, "DarkApps", 1, 0, 1) == 1;
         value.Palette = (ThemePalette)AppearanceIni.ReadInt(text, "Palette", 0, 0, 5);
+        value.PlaybackKeys = AppearanceIni.ReadInt(text, "PlaybackKeys", 1, 0, 1) == 1;
+        value.ColorSource = (ThemeColorSource)AppearanceIni.ReadInt(text, "ColorSource", 0, 0, 2);
         value.Tone = (ThemeTone)AppearanceIni.ReadInt(text, "Tone", 0, 0, 2);
         value.GeneralApps = AppearanceIni.ReadInt(text, "GeneralApps", 1, 0, 1) == 1;
         value.GeneralTint = AppearanceIni.ReadInt(text, "GeneralTint", 22, 0, 45);
@@ -57,7 +69,7 @@ internal sealed class ThemePreferences
     {
         return "Enabled=" + (Enabled ? 1 : 0) + "\nMatchBrightness=" + (MatchBrightness ? 1 : 0) +
             "\nColorizeShell=" + (ColorizeShell ? 1 : 0) + "\nDarkApps=" + (DarkApps ? 1 : 0) +
-            "\nPalette=" + (int)Palette + "\nWord=" + (Word ? 1 : 0) + "\nExcel=" + (Excel ? 1 : 0) +
+            "\nPlaybackKeys=" + (PlaybackKeys ? 1 : 0) + "\nColorSource=" + (int)ColorSource + "\nPalette=" + (int)Palette + "\nWord=" + (Word ? 1 : 0) + "\nExcel=" + (Excel ? 1 : 0) +
             "\nPowerPoint=" + (PowerPoint ? 1 : 0) + "\nOfficeInterface=" + (OfficeInterface ? 1 : 0) +
             "\nOfficeContent=" + (OfficeContent ? 1 : 0) + "\nOfficeTint=" + Math.Max(0, Math.Min(45, OfficeTint)) +
             "\nTone=" + (int)Tone + "\nGeneralApps=" + (GeneralApps ? 1 : 0) + "\nGeneralTint=" + Math.Max(0, Math.Min(45, GeneralTint)) +
