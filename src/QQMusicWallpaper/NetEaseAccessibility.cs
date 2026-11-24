@@ -8,7 +8,7 @@ using System.Runtime.InteropServices;
 
 namespace QQMusicWallpaper;
 
-internal enum NetEaseControl { None, OpenLyrics, Lyrics, Previous, Play, Next, Progress, Order, Volume, Playlist, QueuePanel, QueueScroll, Quality, More, QualityPanel, Comments, CommentsArea, LyricTime, Style, StylePanel, StyleScroll }
+internal enum NetEaseControl { None, OpenLyrics, Lyrics, Previous, Play, Next, Progress, Order, Volume, Playlist, QueuePanel, QueueScroll, Quality, More, QualityPanel, Comments, CommentsArea, LyricTime, Style, StylePanel, StyleScroll, CollapseLyrics }
 
 internal sealed class NetEaseChoice
 {
@@ -284,10 +284,10 @@ internal static class NetEaseAccessibility
                 }
                 if (id == "page_pc_main_tab" || id == "page_pc_main_nav" ||
                     test == "tid_vinylcover_container" || test == "tid_scroll_container") return;
-                if (test == "tid_displaymode_entry_btn" && node.get_accDefaultAction(0) == "open" &&
-                    HasStyleContainer(node))
+                if ((test == "tid_displaymode_entry_btn" && node.get_accDefaultAction(0) == "open" ||
+                    test == "tid_vinyl_unfold_btn" && node.get_accDefaultAction(0) == "press") && HasVinylContainer(node))
                 {
-                    Add(NetEaseControl.Style, node);
+                    Add(test == "tid_vinyl_unfold_btn" ? NetEaseControl.CollapseLyrics : NetEaseControl.Style, node);
                     return;
                 }
                 if (id == "page_pc_songplay_style_card_choose")
@@ -418,7 +418,7 @@ internal static class NetEaseAccessibility
             }
         }
 
-        private static bool HasStyleContainer(IAccessible button)
+        private static bool HasVinylContainer(IAccessible button)
         {
             var ancestor = button.accParent as IAccessible;
             for (int i = 0; i < 7 && ancestor != null; i++, ancestor = ancestor.accParent as IAccessible)

@@ -62,18 +62,35 @@ internal static class NetEaseRegression
             var controller = (WallpaperContext)FormatterServices.GetUninitializedObject(typeof(WallpaperContext));
             GC.SuppressFinalize(controller);
             var source = new IntPtr(91);
-            Program.SetField(controller, "pendingNativeComments", source);
-            Program.SetField(controller, "nativeCommentsDeadline", DateTime.UtcNow.AddSeconds(4));
+            Program.SetField(controller, "nativeNavigationAction", NetEaseControl.Comments);
+            Program.SetField(controller, "nativeNavigationWindow", source);
+            Program.SetField(controller, "nativeNavigationDeadline", DateTime.UtcNow.AddSeconds(4));
             var old = new NetEasePage { HasSongPage = true };
             old.Controls.Add(NetEaseControl.Lyrics, new Rectangle(1, 1, 40, 40));
-            Require((bool)Program.Invoke(controller, "WaitingForNativeComments", source, old));
+            Require((bool)Program.Invoke(controller, "WaitingForNativePage", source, old));
             var comments = new NetEasePage { HasSongPage = true };
             comments.Controls.Add(NetEaseControl.CommentsArea, new Rectangle(1, 1, 40, 40));
-            Require(!(bool)Program.Invoke(controller, "WaitingForNativeComments", source, comments));
-            Require(!(bool)Program.Invoke(controller, "WaitingForNativeComments", source, old));
-            Program.SetField(controller, "pendingNativeComments", source);
-            Program.SetField(controller, "nativeCommentsDeadline", DateTime.UtcNow.AddSeconds(-1));
-            Require(!(bool)Program.Invoke(controller, "WaitingForNativeComments", source, old));
+            Require(!(bool)Program.Invoke(controller, "WaitingForNativePage", source, comments));
+            Require(!(bool)Program.Invoke(controller, "WaitingForNativePage", source, old));
+            Program.SetField(controller, "nativeNavigationWindow", source);
+            Program.SetField(controller, "nativeNavigationDeadline", DateTime.UtcNow.AddSeconds(-1));
+            Require(!(bool)Program.Invoke(controller, "WaitingForNativePage", source, old));
+        });
+        run("NetEase collapse waits for the original library and releases on return or source switch", () =>
+        {
+            var controller = (WallpaperContext)FormatterServices.GetUninitializedObject(typeof(WallpaperContext));
+            GC.SuppressFinalize(controller);
+            var source = new IntPtr(92);
+            Program.SetField(controller, "nativeNavigationAction", NetEaseControl.CollapseLyrics);
+            Program.SetField(controller, "nativeNavigationWindow", source);
+            Program.SetField(controller, "nativeNavigationDeadline", DateTime.UtcNow.AddSeconds(5));
+            var page = new NetEasePage { HasSongPage = true };
+            page.Controls.Add(NetEaseControl.OpenLyrics, new Rectangle(1, 1, 12, 12));
+            Require((bool)Program.Invoke(controller, "WaitingForNativePage", source, page));
+            page.HasSongPage = false;
+            Require(!(bool)Program.Invoke(controller, "WaitingForNativePage", source, page));
+            Program.SetField(controller, "nativeNavigationWindow", source);
+            Require(!(bool)Program.Invoke(controller, "WaitingForNativePage", new IntPtr(93), null));
         });
         run("NetEase lyric time action rejects a changed timestamp, control or popup", () =>
         {
@@ -349,6 +366,64 @@ internal static class NetEaseRegression
         return landed && restored ? 0 : 7;
     }
 
+    private static int CollapseCheck(NetEasePage original)
+    {
+        var work = Screen.PrimaryScreen.WorkingArea;
+        if (!original.IsLyrics || !work.IntersectsWith(original.SourceBounds) || original.HasPopup) return 4;
+        var ctl = ControllerFor(original);
+        using var dispatch = (Form)Activator.CreateInstance(typeof(WallpaperContext).GetNestedType("HiddenWindow",
+            System.Reflection.BindingFlags.NonPublic), new object[] { (Action)(() => { }) });
+        _ = dispatch.Handle;
+        Program.SetField(ctl, "window", dispatch);
+        Program.Invoke(ctl, "CaptureSourceState");
+        bool restoredLyrics = false;
+        try
+        {
+            var bounds = original.SourceBounds;
+            if (!Native.SetWindowPos(original.Window, IntPtr.Zero, work.Left - bounds.Width - 200, bounds.Top,
+                bounds.Width, bounds.Height, 0x14)) return 5;
+            Thread.Sleep(180);
+            var parked = NetEaseAccessibility.Read(original.Window);
+            if (parked == null || parked.SourceBounds.IntersectsWith(work) || !parked.Controls.ContainsKey(NetEaseControl.CollapseLyrics)) return 6;
+            var monitor = new NetEaseMonitor(_ => parked, (h, action, current) => false);
+            monitor.Request(parked.Window, false);
+            for (int i = 0; i < 25 && monitor.Latest(parked.Window) == null; i++) Thread.Sleep(15);
+            Program.SetField(ctl, "netEase", monitor);
+            if (!(bool)Program.Invoke(ctl, "RouteNetEase", 0x0201u, Center(parked.Project(NetEaseControl.CollapseLyrics, work)), work, (short)0)) return 7;
+            Application.DoEvents();
+            var timeout = Stopwatch.StartNew();
+            while (timeout.ElapsedMilliseconds < 6000)
+            {
+                var live = NetEaseAccessibility.Read(original.Window);
+                if (live != null && !live.HasSongPage && live.Controls.ContainsKey(NetEaseControl.OpenLyrics) &&
+                    live.SourceBounds.IntersectsWith(work) && Native.IsWindowVisible(original.Window) &&
+                    !(bool)Program.Invoke(ctl, "WaitingForNativePage", original.Window, live))
+                {
+                    Console.WriteLine("Desktop collapse restored the parked native window and reached its ordinary page.");
+                    break;
+                }
+                Thread.Sleep(125);
+            }
+            if (timeout.ElapsedMilliseconds >= 6000) return 8;
+        }
+        finally
+        {
+            Program.Invoke(ctl, "RestoreSourceState", true);
+            var live = NetEaseAccessibility.Read(original.Window);
+            if (live?.IsLyrics == true) restoredLyrics = true;
+            else if (NetEaseAccessibility.Invoke(original.Window, NetEaseControl.OpenLyrics, () => true))
+            {
+                for (int i = 0; i < 20; i++)
+                {
+                    Thread.Sleep(125);
+                    if (NetEaseAccessibility.Read(original.Window)?.IsLyrics == true) { restoredLyrics = true; break; }
+                }
+            }
+            Console.WriteLine("Original lyrics restored=" + restoredLyrics);
+        }
+        return restoredLyrics ? 0 : 9;
+    }
+
     private static int OrderPickerCheck(NetEasePage page, string requested)
     {
         if (!page.Controls.ContainsKey(NetEaseControl.Order) || !NetEaseAccessibility.IsStandardOrder(requested)) return 4;
@@ -464,6 +539,7 @@ internal static class NetEaseRegression
             Console.WriteLine("Wheel posted=" + sent); return sent ? 0 : 5;
         }
         if (args.Length > 1 && args[1] == "queue-check") return MenuCheck(page, NetEaseControl.Playlist);
+        if (args.Length > 1 && args[1] == "collapse-check") return CollapseCheck(page);
         if (args.Length > 1 && args[1] == "style-check") return MenuCheck(page, NetEaseControl.Style);
         if (args.Length > 1 && args[1] == "quality-check") return MenuCheck(page, NetEaseControl.Quality);
         if (args.Length > 1 && args[1] == "more-check") return MenuCheck(page, NetEaseControl.More);

@@ -20,8 +20,9 @@ internal sealed partial class WallpaperContext
     private NetEasePage orderPickerPage;
     private int orderRequest;
     private int playerGeneration;
-    private IntPtr pendingNativeComments;
-    private DateTime nativeCommentsDeadline;
+    private IntPtr nativeNavigationWindow;
+    private NetEaseControl nativeNavigationAction;
+    private DateTime nativeNavigationDeadline;
 
     private void OnNetEasePageChanged()
     {
@@ -96,7 +97,7 @@ internal sealed partial class WallpaperContext
             accessories.DismissNetEaseMenus(qqWindow);
         }
         DisableWallpaper(showQQ: false);
-        pendingNativeComments = IntPtr.Zero;
+        nativeNavigationWindow = IntPtr.Zero;
         orderPickerPage = null;
         netEaseEvents.Bind(IntPtr.Zero);
         netEase.Reset();
@@ -254,7 +255,11 @@ internal sealed partial class WallpaperContext
                 });
                 return true;
             }
-            if (control == NetEaseControl.Comments) { OpenNativeNetEaseComments(page); return true; }
+            if (control == NetEaseControl.Comments || control == NetEaseControl.CollapseLyrics)
+            {
+                OpenNetEaseNativePage(page, control);
+                return true;
+            }
             if (control == NetEaseControl.Volume) { QueueNetEaseVolume(page, work, 0); return true; }
             if (control == NetEaseControl.Play || control == NetEaseControl.Previous || control == NetEaseControl.Next || control == NetEaseControl.Order || control == NetEaseControl.Playlist ||
                 control == NetEaseControl.More || control == NetEaseControl.Quality || control == NetEaseControl.Style)
@@ -266,36 +271,41 @@ internal sealed partial class WallpaperContext
         return false;
     }
 
-    private void OpenNativeNetEaseComments(NetEasePage page)
+    private void OpenNetEaseNativePage(NetEasePage page, NetEaseControl action)
     {
         int generation = playerGeneration;
         long click = Interlocked.Read(ref desktopClickSequence);
         window.BeginInvoke((Action)delegate
         {
             if (generation != playerGeneration || click != Interlocked.Read(ref desktopClickSequence) || !NetEaseCurrent(page)) return;
-            pendingNativeComments = page.Window;
-            nativeCommentsDeadline = DateTime.UtcNow.AddSeconds(5);
+            nativeNavigationWindow = page.Window;
+            nativeNavigationAction = action;
+            nativeNavigationDeadline = DateTime.UtcNow.AddSeconds(5);
             DisableWallpaper(showQQ: true);
-            // Comments are an ordinary, editable page in the original client.
-            // Restore the real window before invoking so native typing and scrolling own focus.
+            // Let the original window own the ordinary page, including its keyboard focus.
             ThreadPool.QueueUserWorkItem(_ =>
             {
                 try
                 {
-                    NetEaseAccessibility.Invoke(page.Window, NetEaseControl.Comments, () => !exiting && generation == playerGeneration &&
+                    NetEaseAccessibility.Invoke(page.Window, action, () => !exiting && generation == playerGeneration &&
                         click == Interlocked.Read(ref desktopClickSequence) && PlayerWindows.IsNetEase(page.Window, page.ProcessId));
                 }
-                catch (Exception error) { RuntimeLog.Write("NetEase native comments: " + error.GetType().Name); }
+                catch (Exception error) { RuntimeLog.Write("NetEase native navigation: " + error.GetType().Name); }
             });
         });
     }
 
-    private bool WaitingForNativeComments(IntPtr source, NetEasePage page)
+    private bool WaitingForNativePage(IntPtr source, NetEasePage page)
     {
-        if (pendingNativeComments == IntPtr.Zero) return false;
-        if (pendingNativeComments == source && DateTime.UtcNow < nativeCommentsDeadline &&
-            (page == null || page.IsLyrics || !page.Controls.ContainsKey(NetEaseControl.CommentsArea))) return true;
-        pendingNativeComments = IntPtr.Zero;
+        if (nativeNavigationWindow == IntPtr.Zero) return false;
+        if (nativeNavigationWindow == source && DateTime.UtcNow < nativeNavigationDeadline)
+        {
+            if (page == null || page.IsLyrics) return true;
+            if (nativeNavigationAction == NetEaseControl.Comments && !page.Controls.ContainsKey(NetEaseControl.CommentsArea)) return true;
+            if (nativeNavigationAction == NetEaseControl.CollapseLyrics &&
+                (page.HasSongPage || !page.Controls.ContainsKey(NetEaseControl.OpenLyrics))) return true;
+        }
+        nativeNavigationWindow = IntPtr.Zero;
         return false;
     }
 

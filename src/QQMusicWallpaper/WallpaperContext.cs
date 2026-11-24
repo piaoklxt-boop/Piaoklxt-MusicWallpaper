@@ -819,7 +819,7 @@ internal sealed partial class WallpaperContext : ApplicationContext
             if (selectedPlayer == WallpaperPlayer.NetEase)
             {
                 var page = netEase.Latest(intPtr);
-                if (WaitingForNativeComments(intPtr, page) || page?.IsLyrics != true) return;
+                if (WaitingForNativePage(intPtr, page) || page?.IsLyrics != true) return;
             }
 			qqWindow = intPtr;
 			CaptureSourceState();
