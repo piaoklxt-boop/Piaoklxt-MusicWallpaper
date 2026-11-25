@@ -43,6 +43,7 @@ internal static class Program
         Run("NetEase stationary drag rechecks the native rail before its single click", NetEaseStationaryDrag);
         Run("NetEase passive restore preserves the tray window after capture", HiddenCaptureRestoresTray);
         Run("Renderer startup yields until ready and recovers on early process exit", RendererExitsBeforeReady);
+        Run("Minimized QQ is drawable before capture and minimized again on passive release", MinimizedQQCaptureRestoresPlacement);
         Run("NetEase remembers the native page only for the same returning window", NetEaseHiddenSource);
         Run("comment invocation uses the active launcher from duplicate player bars",
             CommentInvocationUsesActiveLauncher);
@@ -235,6 +236,19 @@ internal static class Program
                 "Pointer event ownership changed.");
         }
         finally { Marshal.FreeHGlobal(buffer); }
+    }
+
+    private static void MinimizedQQCaptureRestoresPlacement()
+    {
+        using var source = new TestSourceWindow();
+        var controller = CreateController(source);
+        Native.ShowWindow(source.Handle, 7);
+        Assert(Native.IsIconic(source.Handle), "Fixture did not minimize.");
+        Assert((bool)Invoke(controller, "PrepareCaptureSource", source.Handle, null),
+            "Minimized QQ capture was not prepared.");
+        Assert(!Native.IsIconic(source.Handle), "WGC must receive a restored QQ window before startup.");
+        Invoke(controller, "RestoreSourceState", false);
+        Assert(Native.IsIconic(source.Handle), "Switching away lost the player's minimized state.");
     }
 
     private static void HiddenCaptureRestoresTray()

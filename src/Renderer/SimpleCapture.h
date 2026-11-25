@@ -18,7 +18,7 @@ public:
     bool IsCursorEnabled() { CheckClosed(); return m_session.IsCursorCaptureEnabled(); }
 	void IsCursorEnabled(bool value) { CheckClosed(); m_session.IsCursorCaptureEnabled(value); }
     bool IsBorderRequired() { CheckClosed(); return m_session.IsBorderRequired(); }
-    void IsBorderRequired(bool value) { CheckClosed(); m_session.IsBorderRequired(value); }
+    void IsBorderRequired(bool value);
     bool IncludeSecondaryWindows() { CheckClosed(); return m_session.IncludeSecondaryWindows(); }
     void IncludeSecondaryWindows(bool value) { CheckClosed(); m_session.IncludeSecondaryWindows(value); }
     winrt::Windows::Graphics::Capture::GraphicsCaptureDirtyRegionMode DirtyRegionMode() { CheckClosed(); return m_session.DirtyRegionMode(); }

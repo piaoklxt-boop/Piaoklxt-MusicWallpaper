@@ -187,7 +187,6 @@ int __stdcall WinMain(HINSTANCE, HINSTANCE, PSTR, int)
         return 3;
     }
     app->IsCursorEnabled(false);
-    app->IsBorderRequired(false);
     // Include QQ Music's comments, menus and other secondary windows in the
     // captured main-window texture when the current Windows build supports it.
     if (_wcsicmp(targetProcessName, L"QQMusic.exe") == 0 && winrt::Windows::Foundation::Metadata::ApiInformation::IsPropertyPresent(
@@ -220,6 +219,7 @@ int __stdcall WinMain(HINSTANCE, HINSTANCE, PSTR, int)
         RuntimeLog(L"exit=5 desktop attachment failed");
         return 5;
     }
+    app->IsBorderRequired(false);
     wchar_t readyName[128]{};
     DWORD readyLength = GetEnvironmentVariableW(L"QQMUSIC_WALLPAPER_READY_EVENT", readyName, ARRAYSIZE(readyName));
     if (readyLength >= ARRAYSIZE(readyName)) return 6;

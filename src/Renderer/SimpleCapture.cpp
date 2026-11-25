@@ -49,6 +49,33 @@ SimpleCapture::SimpleCapture(
     m_framePool.FrameArrived({ this, &SimpleCapture::OnFrameArrived });
 }
 
+// The access request can outlive both App and SimpleCapture. Address only the
+// session that requested the preference, even when another capture has started.
+static winrt::fire_and_forget SetBorderAsync(winrt::GraphicsCaptureSession session, bool value)
+{
+    try
+    {
+        co_await winrt::GraphicsCaptureAccess::RequestAccessAsync(winrt::GraphicsCaptureAccessKind::Borderless);
+        session.IsBorderRequired(value);
+    }
+    catch (winrt::hresult_error const& error)
+    {
+        if (error.code() != RO_E_CLOSED)
+        {
+            extern void RuntimeLog(wchar_t const*);
+            wchar_t message[80]{};
+            swprintf_s(message, L"Border preference unavailable: HRESULT 0x%08X", static_cast<unsigned>(error.code().value));
+            RuntimeLog(message);
+        }
+    }
+}
+
+void SimpleCapture::IsBorderRequired(bool value)
+{
+    CheckClosed();
+    SetBorderAsync(m_session, value);
+}
+
 void SimpleCapture::StartCapture()
 {
     CheckClosed();

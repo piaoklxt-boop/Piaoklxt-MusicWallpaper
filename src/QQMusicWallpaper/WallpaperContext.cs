@@ -849,18 +849,6 @@ internal sealed partial class WallpaperContext : ApplicationContext
                     !PlayerWindows.IsNetEase(intPtr, attachmentPage.ProcessId)) return;
             }
             if (!PrepareCaptureSource(intPtr, attachmentPage)) return;
-            if (selectedPlayer == WallpaperPlayer.NetEase && Native.IsIconic(qqWindow))
-            {
-                Native.ShowWindow(qqWindow, SwShowNoActivate);
-                if (Native.IsIconic(qqWindow))
-                {
-                    // A minimized Chromium host can expose its actual song page
-                    // at virtual coordinates outside its tiny iconic window.
-                    var placement = originalPlacement;
-                    placement.showCmd = SwShowNoActivate;
-                    Native.SetWindowPlacement(qqWindow, ref placement);
-                }
-            }
             StartRenderer();
 		}
 	}
@@ -932,7 +920,29 @@ internal sealed partial class WallpaperContext : ApplicationContext
     {
         qqWindow = source;
         CaptureSourceState();
-        if (page == null) return true;
+        if (page != null && !PrepareNetEaseVisibility(source, page)) return false;
+        if (!Native.IsIconic(source)) return true;
+
+        // A minimized window is visible to EnumWindows but cannot supply WGC frames.
+        // Keep the original placement for passive release when the player is switched.
+        Native.ShowWindow(source, SwShowNoActivate);
+        if (Native.IsIconic(source))
+        {
+            var placement = originalPlacement;
+            placement.showCmd = SwShowNoActivate;
+            Native.SetWindowPlacement(source, ref placement);
+        }
+        if (Native.IsIconic(source))
+        {
+            FailRendererStartup("could not restore minimized player for capture");
+            return false;
+        }
+        Log("Restored minimized capture source without activation: " + selectedPlayer + ".");
+        return true;
+    }
+
+    private bool PrepareNetEaseVisibility(IntPtr source, NetEasePage page)
+    {
         bool visible = (originalStyle & WsVisible) != 0;
         if (qqWindowProcessId != page.ProcessId || !page.CanAttach(source, visible))
         {

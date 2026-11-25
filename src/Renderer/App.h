@@ -18,7 +18,7 @@ public:
     bool IsCursorEnabled();
     void IsCursorEnabled(bool value);
     bool IsBorderRequired();
-    winrt::fire_and_forget IsBorderRequired(bool value);
+    void IsBorderRequired(bool value);
     bool IncludeSecondaryWindows();
     void IncludeSecondaryWindows(bool value);
 
