@@ -137,26 +137,19 @@ internal sealed class AppearanceSurfaces : IDisposable
             TintSurface surface = pair.Value;
             uint pid; Native.GetWindowThreadProcessId(hwnd, out pid);
             if (!Native.IsWindow(hwnd) || pid != surface.ProcessId) { remove.Add(hwnd); continue; }
-            if (surface.Moving)
-            {
-                surface.Hide();
-                if (surface.MovingTint != null && Native.IsWindowVisible(hwnd) &&
-                    !Native.IsIconic(hwnd) && !SurfaceWindows.IsCloaked(hwnd))
-                    surface.MovingTint.Draw(hwnd, current.Explorer, flowing ? field : null,
-                        ThemePaletteColors.ApplyTone(current.Accent, current.Theme.Tone), seconds);
-                else surface.MovingTint?.Dispose();
-                continue;
-            }
+            if (surface.Moving && surface.MovingTint == null) { surface.Hide(); continue; }
             Rectangle bounds;
             if (!Native.IsWindowVisible(hwnd) || Native.IsIconic(hwnd) || SurfaceWindows.IsCloaked(hwnd) ||
                 !SurfaceWindows.TryBounds(hwnd, out bounds) || bounds.Width < 2 || bounds.Height < 2 ||
                 (long)bounds.Width * bounds.Height > 16000000)
-            { surface.Hide(); continue; }
+            { surface.Hide(); surface.MovingTint?.Dispose(); continue; }
+            Color accent = ThemePaletteColors.ApplyTone(current.Accent, current.Theme.Tone);
+            surface.MovingTint?.Draw(hwnd, current.Explorer, flowing ? field : null, accent, seconds, surface.Moving);
+            if (surface.Moving) { surface.Hide(); continue; }
             Rectangle[] content = null;
             var kind = surface.Kind;
             if (kind != SurfaceKind.QQMusic && !generalColorAvailable) { surface.Hide(); continue; }
             int strength = current.Theme.OfficeTint;
-            Color accent = ThemePaletteColors.ApplyTone(current.Accent, current.Theme.Tone);
             if (kind == SurfaceKind.QQMusic)
             {
                 // The parked source is represented by the GPU renderer. Do not
@@ -185,7 +178,11 @@ internal sealed class AppearanceSurfaces : IDisposable
             }
             else
             {
-                using (Region region = SurfaceWindows.ShellRegion(hwnd, bounds, kind, current.Explorer))
+                var attached = surface.MovingTint;
+                if (attached != null && !current.Explorer.FileAreaAcrylic &&
+                    !attached.NeedsHeaderFallback(current.Explorer) && !attached.NeedsSidebarFallback(current.Explorer))
+                { surface.Hide(); continue; }
+                using (Region region = SurfaceWindows.ShellRegion(hwnd, bounds, kind, current.Explorer, attached))
                 {
                     strength = kind == SurfaceKind.Taskbar ? 100 - current.Explorer.TaskbarTransparency : 42;
                     surface.Present(bounds, region, Math.Min(45, strength), flowing ? field : null, accent);
@@ -255,7 +252,7 @@ internal sealed class AppearanceSurfaces : IDisposable
         uint pid; Native.GetWindowThreadProcessId(hwnd, out pid);
         if (pid != surface.ProcessId) { surface.Hide(); return; }
         if (type == 0xA) { surface.Moving = true; surface.Hide(); }
-        else if (type == 0xB) { surface.Moving = false; surface.MovingTint?.Dispose(); }
+        else if (type == 0xB) { surface.Moving = false; }
         else
         {
             Rectangle bounds;
@@ -401,7 +398,7 @@ internal static class SurfaceWindows
         return result.ToArray();
     }
 
-    internal static Region ShellRegion(IntPtr window, Rectangle bounds, SurfaceKind kind, ExplorerAppearanceSettings settings)
+    internal static Region ShellRegion(IntPtr window, Rectangle bounds, SurfaceKind kind, ExplorerAppearanceSettings settings, ExplorerMovingTint attached)
     {
         var region = new Region(new Rectangle(Point.Empty, bounds.Size));
         if (kind == SurfaceKind.Taskbar) return region;
@@ -418,12 +415,11 @@ internal static class SurfaceWindows
             Rectangle value = Rectangle.Intersect(bounds, Rectangle.FromLTRB(rect.Left, rect.Top, rect.Right, rect.Bottom));
             if (value.Width <= 0 || value.Height <= 0) return true;
             contentTop = Math.Min(contentTop, value.Top);
-            if ((file && settings.FileAreaAcrylic) || (tree && settings.SidebarAcrylic))
+            if ((file && settings.FileAreaAcrylic) || (tree && attached.NeedsSidebarFallback(settings)))
             { value.Offset(-bounds.X, -bounds.Y); region.Union(value); }
             return true;
         }, IntPtr.Zero);
-        if (contentTop < bounds.Bottom && settings.HeaderStyle != ExplorerHeaderStyle.Neutral &&
-            (settings.HeaderStyle == ExplorerHeaderStyle.Acrylic || settings.HeaderTint > 0))
+        if (contentTop < bounds.Bottom && attached.NeedsHeaderFallback(settings))
             region.Union(new Rectangle(0, 0, bounds.Width, contentTop - bounds.Top));
         return region;
     }

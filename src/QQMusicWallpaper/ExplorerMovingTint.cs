@@ -26,7 +26,13 @@ internal sealed class ExplorerMovingTint : IDisposable
     [DllImport("user32")] private static extern IntPtr GetWindowDpiAwarenessContext(IntPtr window);
     [DllImport("user32")] private static extern IntPtr SetThreadDpiAwarenessContext(IntPtr context);
 
-    internal void Draw(IntPtr root, ExplorerAppearanceSettings settings, Bitmap field, Color color, double seconds)
+    private static bool HeaderEnabled(ExplorerAppearanceSettings settings) =>
+        settings.HeaderStyle != ExplorerHeaderStyle.Neutral &&
+        (settings.HeaderStyle == ExplorerHeaderStyle.Acrylic || settings.HeaderTint > 0);
+    internal bool NeedsHeaderFallback(ExplorerAppearanceSettings settings) => HeaderEnabled(settings) && header.Handle == IntPtr.Zero;
+    internal bool NeedsSidebarFallback(ExplorerAppearanceSettings settings) => settings.SidebarAcrylic && sidebar.Handle == IntPtr.Zero;
+
+    internal void Draw(IntPtr root, ExplorerAppearanceSettings settings, Bitmap field, Color color, double seconds, bool moving)
     {
         if (failed) return;
         owner.Field = field;
@@ -39,16 +45,15 @@ internal sealed class ExplorerMovingTint : IDisposable
             var currentSize = new Size(client.Right, client.Bottom);
             if (currentSize.IsEmpty) { Dispose(); return; }
             bool resized = currentSize != size;
-            if (resized || (settle && seconds >= recheck))
+            // Explorer can change navigation width or tabs while the client size stays fixed.
+            if (resized || (seconds >= recheck && (settle || !moving)))
             {
                 size = currentSize;
-                recheck = seconds + 0.35;
                 FindRegions(root, size, out headerBounds, out treeBounds);
                 settle = resized || (headerBounds.IsEmpty && treeBounds.IsEmpty);
+                recheck = seconds + (settle ? 0.35 : 1.0);
             }
-            bool showHeader = settings.HeaderStyle != ExplorerHeaderStyle.Neutral &&
-                (settings.HeaderStyle == ExplorerHeaderStyle.Acrylic || settings.HeaderTint > 0);
-            header.Draw(root, showHeader ? headerBounds : Rectangle.Empty, size, field, color);
+            header.Draw(root, HeaderEnabled(settings) ? headerBounds : Rectangle.Empty, size, field, color);
             sidebar.Draw(root, settings.SidebarAcrylic ? treeBounds : Rectangle.Empty, size, field, color);
         }
         catch (System.ComponentModel.Win32Exception error)

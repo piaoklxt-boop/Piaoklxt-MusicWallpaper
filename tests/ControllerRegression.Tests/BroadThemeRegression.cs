@@ -83,14 +83,18 @@ internal static class BroadThemeRegression
                     var theme=new ThemePreferences{Palette=ThemePalette.Spectrum,Tone=tone};
                     manager.Configure(new SurfaceAppearanceState(theme,new ExplorerAppearanceSettings {TaskbarAcrylic=false},Color.Teal,true)); manager.Tick();
                     var layer=Layers(manager)[owner.Handle];
-                    Assert(layer.Visible && layer.Field!=null, "Missing flowing layer for "+kind);
+                    bool visible = kind == SurfaceKind.Explorer
+                        ? Native.IsWindowVisible(SurfaceMotionRegression.Sidebar(owner.Handle)) : layer.Visible;
+                    Assert(visible && layer.Field!=null, "Missing flowing layer for "+kind);
                     double brightness=0; foreach(int x in new[]{8,24,40,56}) foreach(int y in new[]{8,20,32}) brightness+=layer.Field.GetPixel(x,y).GetBrightness();
                     if(tone==ThemeTone.Light)light=brightness;else dark=brightness;
                 }
                 Assert(light-dark>3, "Light and dark look identical for "+kind);
                 manager.Configure(new SurfaceAppearanceState(new ThemePreferences{Palette=ThemePalette.Artwork,Tone=ThemeTone.Light},new ExplorerAppearanceSettings(),Color.Teal,true)); manager.Tick();
                 var solid=Layers(manager)[owner.Handle];
-                Assert(solid.Field==null && solid.BackColor==ThemePaletteColors.ApplyTone(Color.Teal,ThemeTone.Light), "Old animation survived solid theme on "+kind);
+                Color painted = kind == SurfaceKind.Explorer ? Color.FromArgb(SurfaceMotionRegression.Pixel(
+                    SurfaceMotionRegression.Sidebar(owner.Handle))) : solid.BackColor;
+                Assert(solid.Field==null && painted.ToArgb()==ThemePaletteColors.ApplyTone(Color.Teal,ThemeTone.Light).ToArgb(), "Old animation survived solid theme on "+kind);
             }
         }
     }

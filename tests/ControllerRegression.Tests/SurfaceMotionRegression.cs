@@ -13,6 +13,7 @@ namespace ControllerRegression.Tests;
 internal static class SurfaceMotionRegression
 {
     [DllImport("user32.dll")] private static extern void NotifyWinEvent(uint type, IntPtr hwnd, int obj, int child);
+    [DllImport("dwmapi.dll")] private static extern int DwmFlush();
     internal static void Register(Action<string, Action> run)
     {
         run("motion color layer never remains at the old position during a native drag", Drag);
@@ -42,9 +43,59 @@ internal static class SurfaceMotionRegression
         uint pid; Native.GetWindowThreadProcessId(root, out pid);
         Assert(SurfaceWindows.ClassName(root) == "CabinetWClass" && ProcessIdentity.Matches(pid,"explorer"),
             "Expected a dedicated File Explorer fixture");
-        CheckExplorer(root); return 0;
+        try { CheckExplorer(root); CheckDisplayedEdges(root); return 0; }
+        catch (Exception error) { Console.Error.WriteLine("Explorer fixture: "+error.Message); return 1; }
     }
-    private static int Pixel(IntPtr part)
+    internal static IntPtr Sidebar(IntPtr root) => FindWindowEx(root,IntPtr.Zero,null,"MusicWallpaper moving sidebar");
+    private static Color ScreenColor(IntPtr root, IntPtr part)
+    {
+        Assert(Native.GetWindowRect(part,out var rect),"Missing test region");
+        var point = new Native.POINT { X=rect.Left+6, Y=rect.Top+6 };
+        Assert(Native.GetAncestor(Native.WindowFromPoint(point),2)==root,"Test region obscured");
+        using var bitmap = new Bitmap(1,1);
+        using var graphics = Graphics.FromImage(bitmap);
+        graphics.CopyFromScreen(point.X,point.Y,0,0,bitmap.Size);
+        return bitmap.GetPixel(0,0);
+    }
+
+    private static void CheckDisplayedEdges(IntPtr root)
+    {
+        using var manager = new AppearanceSurfaces((h,s) => h==root ? SurfaceKind.Explorer : SurfaceKind.None);
+        var theme = new ThemePreferences { Palette=ThemePalette.Artwork, Tone=ThemeTone.Original };
+        var options = new ExplorerAppearanceSettings { HeaderStyle=ExplorerHeaderStyle.ThemeColor, HeaderTint=85, SidebarAcrylic=true };
+        manager.Configure(new SurfaceAppearanceState(theme,options,Color.Magenta,true)); manager.Tick(); Pump(120);
+        var header=FindWindowEx(root,IntPtr.Zero,null,"MusicWallpaper moving header");
+        var side=Sidebar(root);
+        int samples=0;
+        try
+        {
+            foreach(bool moving in new[]{true,false,true,false})
+            {
+                // Deliver native material changes as well as the accessibility notification.
+                SendMessage(root,moving ? 0x231 : 0x232,IntPtr.Zero,IntPtr.Zero);
+                NotifyWinEvent(moving ? 0xAu : 0xBu,root,0,0);
+                for(int i=0;i<8;i++)
+                {
+                    Application.DoEvents();
+                    Assert(DwmFlush()==0,"Could not synchronize to desktop composition");
+                    foreach(var part in new[]{header,side})
+                    {
+                        var color=ScreenColor(root,part);
+                        Assert(Math.Min(color.R,color.B)-color.G>25,
+                            "Missing magenta tint at "+(moving?"start":"release")+" sample "+i+" RGB "+color);
+                        samples++;
+                    }
+                }
+            }
+        }
+        finally
+        {
+            SendMessage(root,0x232,IntPtr.Zero,IntPtr.Zero);
+            NotifyWinEvent(0xB,root,0,0);
+        }
+        Console.WriteLine("Composited header/sidebar samples across four drag edges: "+samples);
+    }
+    internal static int Pixel(IntPtr part)
     {
         using (var bitmap = new Bitmap(12,12))
         using (var g = Graphics.FromImage(bitmap))
@@ -61,10 +112,19 @@ internal static class SurfaceMotionRegression
         var theme = new ThemePreferences { Palette = ThemePalette.Spectrum };
         var explorer = new ExplorerAppearanceSettings { HeaderStyle=ExplorerHeaderStyle.ThemeColor, HeaderTint=85, SidebarAcrylic=true };
         manager.Configure(new SurfaceAppearanceState(theme,explorer,Color.Teal,true)); manager.Tick();
-        Native.GetWindowRect(root,out var original);
-        NotifyWinEvent(0xA,root,0,0); Pump(170);
+        var motion = typeof(AppearanceSurfaces).GetMethod("OnMotion", BindingFlags.Instance | BindingFlags.NonPublic);
         var header=FindWindowEx(root,IntPtr.Zero,null,"MusicWallpaper moving header");
         var side=FindWindowEx(root,IntPtr.Zero,null,"MusicWallpaper moving sidebar");
+        // Inspect the event-to-timer gap. Pumping first would miss a one-frame flash.
+        foreach (uint edge in new uint[] { 0xA, 0xB })
+        {
+            motion.Invoke(manager, new object[] { root, edge });
+            Assert(Native.IsWindowVisible(header) && Native.IsWindowVisible(side),
+                "Explorer exposes its original color before the next animation tick at motion event "+edge);
+            manager.Tick();
+        }
+        Native.GetWindowRect(root,out var original);
+        NotifyWinEvent(0xA,root,0,0); Pump(170);
         Assert(header!=IntPtr.Zero && side!=IntPtr.Zero,"Moving header or sidebar missing");
         uint pid; Native.GetWindowThreadProcessId(header,out pid);
         Assert(pid==Process.GetCurrentProcess().Id && GetParent(header)==root && GetParent(side)==root,"Unexpected moving window ownership");
@@ -88,6 +148,8 @@ internal static class SurfaceMotionRegression
                     // Sample just one pixel in the disposable folder's own sidebar.
                     var point = new Native.POINT { X=r.Left+6, Y=r.Top+6 };
                     IntPtr hit=Native.WindowFromPoint(point);
+                    if(i==1 && Native.GetAncestor(hit,2)!=root)
+                        Console.WriteLine("Sidebar sample obscured at "+point.X+","+point.Y+" by "+SurfaceWindows.ClassName(Native.GetAncestor(hit,2)));
                     Assert(hit!=side && hit!=header, "The moving layer intercepted hit testing");
                     if (Native.GetAncestor(hit,2)==root)
                     {
@@ -101,7 +163,6 @@ internal static class SurfaceMotionRegression
                 }
             }
             Assert(colors.Count>2 && navColors.Count>2,"Painted pixels did not animate");
-            if (real) Assert(displayed.Count>2,"Could not confirm visible sidebar color changes in the test window: "+displayed.Count);
             Assert(SendMessage(header,0x84,IntPtr.Zero,IntPtr.Zero)==new IntPtr(-1),"Header took pointer input");
             Native.GetClientRect(root,out var client); Native.GetWindowRect(header,out var last);
             Assert(last.Right-last.Left==client.Right,"Header failed to resize");
@@ -112,7 +173,10 @@ internal static class SurfaceMotionRegression
             NotifyWinEvent(0xB,root,0,0); Pump(130);
             Native.SetWindowPos(root,IntPtr.Zero,original.Left,original.Top,original.Right-original.Left,original.Bottom-original.Top,0x14);
         }
-        Assert(!Native.IsWindow(header) && !Native.IsWindow(side),"Moving tint survived release");
+        Assert(Native.IsWindowVisible(header) && Native.IsWindowVisible(side),"Tint disappeared after release");
+        manager.Configure(new SurfaceAppearanceState(theme,explorer,Color.Teal,false)); manager.Tick();
+        Assert(!Native.IsWindow(header) && !Native.IsWindow(side),"Tint survived disabling appearance");
+        if (real) Assert(displayed.Count>2,"Could not confirm visible sidebar color changes in the test window: "+displayed.Count);
     }
     private static void Assert(bool value, string message) { if (!value) throw new Exception(message); }
     private static void Pump(int milliseconds)
