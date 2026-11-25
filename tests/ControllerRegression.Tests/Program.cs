@@ -33,6 +33,8 @@ internal static class Program
         { Console.WriteLine(MediaSessionCommands.ReadPlaybackState()); return 0; }
         if (args.Length > 1 && args[0] == "--ordinary-fixture") return BroadThemeRegression.RunFixture(args[1]);
         if (args.Length > 1 && args[0] == "--installed-theme-fixture") return BroadThemeRegression.CheckInstalled(uint.Parse(args[1]));
+        if (args.Length > 1 && args[0] == "--explorer-motion-fixture")
+            return SurfaceMotionRegression.VerifyExplorer(new IntPtr(long.Parse(args[1])));
         if (args.Length > 0 && args[0] == "--appearance-probe") return AppearanceSurfacesRegression.ProbeLive();
         if (args.Length > 1 && args[0] == "--appearance-fixture") return AppearanceSurfacesRegression.VerifyOfficeFixture(new IntPtr(long.Parse(args[1])));
         if (args.Length > 0 && args[0] == "--netease-probe") return NetEaseRegression.Probe(args);

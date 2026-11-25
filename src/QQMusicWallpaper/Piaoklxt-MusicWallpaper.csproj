@@ -3,6 +3,7 @@
     <AssemblyName>Piaoklxt-MusicWallpaper</AssemblyName>
     <GenerateAssemblyInfo>False</GenerateAssemblyInfo>
     <OutputType>WinExe</OutputType>
+    <ApplicationManifest>app.manifest</ApplicationManifest>
     <UseWindowsForms>True</UseWindowsForms>
     <TargetFramework>net40</TargetFramework>
     <StartupObject>QQMusicWallpaper.Program</StartupObject>

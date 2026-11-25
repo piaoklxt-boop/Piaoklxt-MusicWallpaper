@@ -1,6 +1,7 @@
 <Project Sdk="Microsoft.NET.Sdk">
   <PropertyGroup>
     <OutputType>Exe</OutputType>
+    <ApplicationManifest>..\..\src\QQMusicWallpaper\app.manifest</ApplicationManifest>
     <TargetFramework>net40</TargetFramework>
     <UseWindowsForms>True</UseWindowsForms>
     <LangVersion>14.0</LangVersion>

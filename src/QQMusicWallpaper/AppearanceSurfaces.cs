@@ -137,7 +137,16 @@ internal sealed class AppearanceSurfaces : IDisposable
             TintSurface surface = pair.Value;
             uint pid; Native.GetWindowThreadProcessId(hwnd, out pid);
             if (!Native.IsWindow(hwnd) || pid != surface.ProcessId) { remove.Add(hwnd); continue; }
-            if (surface.Moving) { surface.Hide(); continue; }
+            if (surface.Moving)
+            {
+                surface.Hide();
+                if (surface.MovingTint != null && Native.IsWindowVisible(hwnd) &&
+                    !Native.IsIconic(hwnd) && !SurfaceWindows.IsCloaked(hwnd))
+                    surface.MovingTint.Draw(hwnd, current.Explorer, flowing ? field : null,
+                        ThemePaletteColors.ApplyTone(current.Accent, current.Theme.Tone), seconds);
+                else surface.MovingTint?.Dispose();
+                continue;
+            }
             Rectangle bounds;
             if (!Native.IsWindowVisible(hwnd) || Native.IsIconic(hwnd) || SurfaceWindows.IsCloaked(hwnd) ||
                 !SurfaceWindows.TryBounds(hwnd, out bounds) || bounds.Width < 2 || bounds.Height < 2 ||
@@ -246,7 +255,7 @@ internal sealed class AppearanceSurfaces : IDisposable
         uint pid; Native.GetWindowThreadProcessId(hwnd, out pid);
         if (pid != surface.ProcessId) { surface.Hide(); return; }
         if (type == 0xA) { surface.Moving = true; surface.Hide(); }
-        else if (type == 0xB) surface.Moving = false;
+        else if (type == 0xB) { surface.Moving = false; surface.MovingTint?.Dispose(); }
         else
         {
             Rectangle bounds;
@@ -508,6 +517,7 @@ internal sealed class TintSurface : Form
     internal readonly SurfaceKind Kind;
     internal Bitmap Field;
     internal bool Moving;
+    internal readonly ExplorerMovingTint MovingTint;
     private Color accent;
     private Rectangle lastBounds;
     private Region lastRegion;
@@ -515,6 +525,7 @@ internal sealed class TintSurface : Form
     internal TintSurface(IntPtr target, uint pid, SurfaceKind kind)
     {
         Target = target; ProcessId = pid; Kind = kind;
+        if (kind == SurfaceKind.Explorer) MovingTint = new ExplorerMovingTint(this);
         FormBorderStyle = FormBorderStyle.None; ShowInTaskbar = false;
         StartPosition = FormStartPosition.Manual; AutoScaleMode = AutoScaleMode.None;
         DoubleBuffered = true; TabStop = false;
@@ -583,6 +594,7 @@ internal sealed class TintSurface : Form
 
     protected override void Dispose(bool disposing)
     {
+        if (disposing) MovingTint?.Dispose();
         if (disposing && lastRegion != null) { lastRegion.Dispose(); lastRegion = null; }
         base.Dispose(disposing);
     }
