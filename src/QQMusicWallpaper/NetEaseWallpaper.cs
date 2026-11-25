@@ -81,7 +81,7 @@ internal sealed partial class WallpaperContext
     private IntPtr NativeNetEaseTarget()
     {
         if (selectedPlayer != WallpaperPlayer.NetEase) return IntPtr.Zero;
-        if (!embedded) return PlayerWindows.FindNetEaseMain(true);
+        if (!embedded && rendererReady == null) return PlayerWindows.FindNetEaseMain(true);
         return IsCurrentSourceWindow() && PlayerWindows.IsNetEase(qqWindow, qqWindowProcessId) ? qqWindow : IntPtr.Zero;
     }
 
@@ -89,6 +89,11 @@ internal sealed partial class WallpaperContext
     {
         var source = NativeNetEaseTarget();
         if (source == IntPtr.Zero) return;
+        if (rendererReady != null)
+        {
+            DisableWallpaper(showQQ: true);
+            nextEmbedAttempt = DateTime.UtcNow.AddSeconds(3);
+        }
         if (embedded) PresentSourceWindow();
         else
         {

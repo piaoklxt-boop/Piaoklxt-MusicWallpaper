@@ -23,6 +23,12 @@ internal static class Program
     {
         if (args.Length > 0 && args[0] == "--desktop-pin-live")
         { DesktopPinRegression.NativePin(); Console.WriteLine("PASS live Shell pin/unpin on worker"); return 0; }
+        string rendererFixture = Environment.GetEnvironmentVariable("QM_TEST_RENDERER_EXIT_EVENT");
+        if (args.Length == 0 && rendererFixture != null && Environment.GetEnvironmentVariable("QQMUSIC_WALLPAPER_READY_EVENT") != null)
+        {
+            using var quit = EventWaitHandle.OpenExisting(rendererFixture);
+            return quit.WaitOne(8000) ? 3 : 4;
+        }
         if (args.Length > 0 && args[0] == "--direct-media-state")
         { Console.WriteLine(MediaSessionCommands.ReadPlaybackState()); return 0; }
         if (args.Length > 1 && args[0] == "--ordinary-fixture") return BroadThemeRegression.RunFixture(args[1]);
@@ -33,6 +39,8 @@ internal static class Program
         filter = args.Length > 0 ? args[0] : null;
         NetEaseRegression.Register(Run);
         Run("NetEase stationary drag rechecks the native rail before its single click", NetEaseStationaryDrag);
+        Run("NetEase passive restore preserves the tray window after capture", HiddenCaptureRestoresTray);
+        Run("Renderer startup yields until ready and recovers on early process exit", RendererExitsBeforeReady);
         Run("NetEase remembers the native page only for the same returning window", NetEaseHiddenSource);
         typeof(AppPaths).GetField("LogPath", BindingFlags.Static | BindingFlags.Public)
             .SetValue(null, Path.Combine(AppDomain.CurrentDomain.BaseDirectory, "controller-regression.log"));
@@ -227,6 +235,61 @@ internal static class Program
                 "Pointer event ownership changed.");
         }
         finally { Marshal.FreeHGlobal(buffer); }
+    }
+
+    private static void HiddenCaptureRestoresTray()
+    {
+        using var source = new TestSourceWindow();
+        var controller = CreateController(source);
+        SetField(controller, "selectedPlayer", WallpaperPlayer.NetEase);
+        Native.ShowWindow(source.Handle, 0);
+        Native.GetWindowThreadProcessId(source.Handle, out uint pid);
+        var page = new NetEasePage { Window = source.Handle, ProcessId = pid, Hidden = true, HasSongPage = true };
+        page.Controls[NetEaseControl.Lyrics] = source.Bounds;
+        Assert((bool)Invoke(controller, "PrepareCaptureSource", source.Handle, page), "Hidden lyrics could not attach.");
+        Assert(Native.IsWindowVisible(source.Handle), "Fixture was not revealed.");
+        Invoke(controller, "RestoreSourceState", false);
+        Assert(!Native.IsWindowVisible(source.Handle), "Passive restore exposed a tray-hidden player.");
+        Native.ShowWindow(source.Handle, 4);
+        Invoke(controller, "CaptureSourceState");
+        Invoke(controller, "RestoreSourceState", false);
+        Assert(Native.IsWindowVisible(source.Handle), "A visible player was hidden on passive restore.");
+    }
+
+    private static void RendererExitsBeforeReady()
+    {
+        using var source = new TestSourceWindow();
+        var controller = CreateController(source);
+        SetField(controller, "embedded", false);
+        Invoke(controller, "CaptureSourceState");
+        var name = "Local\\QMRendererExit-" + Guid.NewGuid().ToString("N");
+        using var quit = new EventWaitHandle(false, EventResetMode.ManualReset, name);
+        using var timer = new System.Windows.Forms.Timer();
+        SetField(controller, "timer", timer);
+        SetField(controller, "rendererPath", Application.ExecutablePath);
+        string original = Environment.GetEnvironmentVariable("QM_TEST_RENDERER_EXIT_EVENT");
+        try
+        {
+            Environment.SetEnvironmentVariable("QM_TEST_RENDERER_EXIT_EVENT", name);
+            var elapsed = Stopwatch.StartNew();
+            Invoke(controller, "StartRenderer");
+            var child = (Process)GetField(controller, "rendererProcess");
+            Invoke(controller, "MaintainWallpaper");
+            Assert(elapsed.ElapsedMilliseconds < 1500 && GetField(controller, "rendererReady") != null && child != null,
+                "Waiting for the first frame blocked the controller.");
+            quit.Set();
+            Assert(child.WaitForExit(4000), "The fixture renderer did not exit.");
+            Invoke(controller, "MaintainWallpaper");
+            Assert(GetField(controller, "rendererReady") == null && GetField(controller, "rendererProcess") == null &&
+                !(bool)GetField(controller, "sourceStateCaptured") && (DateTime)GetField(controller, "nextEmbedAttempt") > DateTime.UtcNow,
+                "Renderer exit did not promptly release the source and schedule a retry.");
+        }
+        finally
+        {
+            Environment.SetEnvironmentVariable("QM_TEST_RENDERER_EXIT_EVENT", original);
+            quit.Set();
+            if (GetField(controller, "rendererProcess") != null) Invoke(controller, "StopRenderer");
+        }
     }
 
     private static void SourceIdentityMismatch()

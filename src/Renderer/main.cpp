@@ -220,8 +220,11 @@ int __stdcall WinMain(HINSTANCE, HINSTANCE, PSTR, int)
         RuntimeLog(L"exit=5 desktop attachment failed");
         return 5;
     }
+    wchar_t readyName[128]{};
+    DWORD readyLength = GetEnvironmentVariableW(L"QQMUSIC_WALLPAPER_READY_EVENT", readyName, ARRAYSIZE(readyName));
+    if (readyLength >= ARRAYSIZE(readyName)) return 6;
     wil::unique_handle controllerReady(OpenEventW(EVENT_MODIFY_STATE, FALSE,
-        L"Local\\PiaoklxtMusicWallpaperCaptureReady"));
+        readyLength ? readyName : L"Local\\PiaoklxtMusicWallpaperCaptureReady"));
     if (controllerReady)
     {
         SetEvent(controllerReady.get());

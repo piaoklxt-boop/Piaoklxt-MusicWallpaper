@@ -258,6 +258,9 @@ internal sealed partial class WallpaperContext : ApplicationContext
 	private DateTime nextEmbedAttempt = DateTime.MinValue;
 
 	private bool sourceStateCaptured;
+    private EventWaitHandle rendererReady;
+    private Stopwatch rendererStartupClock;
+    private bool rendererSourceParked;
 
 	private bool interactionActive;
 
@@ -477,7 +480,7 @@ internal sealed partial class WallpaperContext : ApplicationContext
 		SystemEvents.SessionSwitch += OnSessionSwitch;
 		SystemEvents.PowerModeChanged += OnPowerModeChanged;
 		timer = new System.Windows.Forms.Timer();
-		timer.Interval = 750;
+		timer.Interval = MaintenanceIntervalMs;
 		timer.Tick += delegate
 		{
 			try
@@ -712,6 +715,11 @@ internal sealed partial class WallpaperContext : ApplicationContext
 
 	private void MaintainWallpaper()
 	{
+        if (rendererReady != null)
+        {
+            PollRendererStartup();
+            return;
+        }
 		Exception hookFailure = Interlocked.Exchange(ref pendingMouseHookException, null);
 		if (hookFailure != null)
 		{
@@ -832,32 +840,15 @@ internal sealed partial class WallpaperContext : ApplicationContext
 		}
 		else
 		{
-            bool revealedForCapture = false;
-            uint revealedPid = 0;
+            NetEasePage attachmentPage = null;
             if (selectedPlayer == WallpaperPlayer.NetEase)
             {
-                var page = netEase.Latest(intPtr);
-                bool visible = Native.IsWindowVisible(intPtr);
-                if (WaitingForNativePage(intPtr, page) || page == null || !page.CanAttach(intPtr, visible) ||
-                    !PlayerWindows.IsNetEase(intPtr, page.ProcessId)) return;
-                if (!visible)
-                {
-                    // WGC needs a visible window. Show it behind other apps only after a hidden-page scan.
-                    const uint keepSizeAndPosition = 0x0001 | 0x0002;
-                    if (!Native.SetWindowPos(intPtr, new IntPtr(1), 0, 0, 0, 0,
-                        keepSizeAndPosition | SwpNoActivate | SwpNoOwnerZOrder | SwpShowWindow) ||
-                        !Native.IsWindowVisible(intPtr))
-                    {
-                        nextEmbedAttempt = DateTime.UtcNow.AddSeconds(3);
-                        return;
-                    }
-                    revealedForCapture = true;
-                    revealedPid = page.ProcessId;
-                    Log("NetEase capture recovery: revealed verified hidden lyrics without activation.");
-                }
+                attachmentPage = netEase.Latest(intPtr);
+                if (WaitingForNativePage(intPtr, attachmentPage) || attachmentPage == null ||
+                    !attachmentPage.CanAttach(intPtr, Native.IsWindowVisible(intPtr)) ||
+                    !PlayerWindows.IsNetEase(intPtr, attachmentPage.ProcessId)) return;
             }
-			qqWindow = intPtr;
-			CaptureSourceState();
+            if (!PrepareCaptureSource(intPtr, attachmentPage)) return;
             if (selectedPlayer == WallpaperPlayer.NetEase && Native.IsIconic(qqWindow))
             {
                 Native.ShowWindow(qqWindow, SwShowNoActivate);
@@ -870,16 +861,7 @@ internal sealed partial class WallpaperContext : ApplicationContext
                     Native.SetWindowPlacement(qqWindow, ref placement);
                 }
             }
-			if (!EmbedQQMusic())
-			{
-                if (revealedForCapture && PlayerWindows.IsNetEase(intPtr, revealedPid) && Native.GetForegroundWindow() != intPtr)
-                    Native.ShowWindow(intPtr, 0);
-				nextEmbedAttempt = DateTime.UtcNow.AddSeconds(3.0);
-			}
-			else if (themeContext != null)
-			{
-				themeContext.RequestBeginWallpaperSession();
-			}
+            StartRenderer();
 		}
 	}
 
@@ -946,6 +928,30 @@ internal sealed partial class WallpaperContext : ApplicationContext
 		return best;
 	}
 
+    private bool PrepareCaptureSource(IntPtr source, NetEasePage page)
+    {
+        qqWindow = source;
+        CaptureSourceState();
+        if (page == null) return true;
+        bool visible = (originalStyle & WsVisible) != 0;
+        if (qqWindowProcessId != page.ProcessId || !page.CanAttach(source, visible))
+        {
+            sourceStateCaptured = false;
+            qqWindow = IntPtr.Zero;
+            return false;
+        }
+        if (visible) return true;
+        const uint keepSizeAndPosition = 0x0001 | 0x0002;
+        if (!IsCurrentSourceWindow() || !Native.SetWindowPos(source, new IntPtr(1), 0, 0, 0, 0,
+            keepSizeAndPosition | SwpNoActivate | SwpNoOwnerZOrder | SwpShowWindow) || !Native.IsWindowVisible(source))
+        {
+            FailRendererStartup("could not reveal the verified hidden lyrics window");
+            return false;
+        }
+        Log("NetEase capture recovery: revealed verified hidden lyrics without activation.");
+        return true;
+    }
+
 	private void CaptureSourceState()
 	{
 		Native.GetWindowThreadProcessId(qqWindow, out qqWindowProcessId);
@@ -961,27 +967,26 @@ internal sealed partial class WallpaperContext : ApplicationContext
 		sourceDesktopPinning?.EnsureAsync(qqWindow, qqWindowProcessId);
 	}
 
-	private bool EmbedQQMusic()
+    private const int MaintenanceIntervalMs = 750;
+
+	private void StartRenderer()
 	{
 		if (!File.Exists(rendererPath))
 		{
-			Log("Renderer not found: " + rendererPath);
-			AbortFailedStartup();
-			return false;
+            FailRendererStartup("renderer not found: " + rendererPath);
+            return;
 		}
-		IntPtr captureReady = Native.CreateEvent(IntPtr.Zero, manualReset: true,
-			initialState: false, "Local\\PiaoklxtMusicWallpaperCaptureReady");
 		try
 		{
-			if (captureReady != IntPtr.Zero)
-			{
-				Native.ResetEvent(captureReady);
-			}
+            string readyName = "Local\\PiaoklxtMusicWallpaperCaptureReady-" + Guid.NewGuid().ToString("N");
+            rendererReady = new EventWaitHandle(false, EventResetMode.ManualReset, readyName);
 			ProcessStartInfo startInfo = new ProcessStartInfo(rendererPath)
 			{
 				UseShellExecute = false,
+                CreateNoWindow = true,
 				WorkingDirectory = AppPaths.BaseDirectory
 			};
+            startInfo.EnvironmentVariables["QQMUSIC_WALLPAPER_READY_EVENT"] = readyName;
             startInfo.EnvironmentVariables["QQMUSIC_WALLPAPER_TARGET_PROCESS"] = PlayerWindows.ProcessName(selectedPlayer) + ".exe";
             startInfo.EnvironmentVariables["QQMUSIC_WALLPAPER_TARGET_PID"] = qqWindowProcessId.ToString(System.Globalization.CultureInfo.InvariantCulture);
 			startInfo.EnvironmentVariables["QQMUSIC_WALLPAPER_TARGET_HWND"] =
@@ -995,61 +1000,80 @@ internal sealed partial class WallpaperContext : ApplicationContext
 			{
 				Log("Could not attach renderer to controller job; Win32=" + Marshal.GetLastWin32Error());
 			}
-			bool started = rendererProcess != null;
-			if (started)
-			{
-				uint waitResult = captureReady == IntPtr.Zero
-					? 258u
-					: Native.WaitForSingleObject(captureReady, 10000u);
-				if (waitResult == 0u && IsRendererAlive())
-				{
-					Log("STAGE 1 PASS: renderer presented the first frame from the selected player: " + selectedPlayer + ".");
-					Log("STAGE 2 START: resizing the selected player behind the desktop without activation.");
-					if (!KeepSourceMaximizedBehindDesktop())
-					{
-						Log("STAGE 2 FAIL: QQ Music did not reach the verified offscreen desktop size.");
-						AbortFailedStartup();
-						return false;
-					}
-					Thread.Sleep(150);
-					if (!IsRendererAlive())
-					{
-						Log("STAGE 2 FAIL: renderer exited immediately after the first frame.");
-						AbortFailedStartup();
-						return false;
-					}
-					embedded = true;
-                    ConfigureShortcuts(shortcutPreferences, playbackKeysEnabled, false);
-					Log("STAGE 2 COMPLETE: renderer and source geometry are verified.");
-				}
-				else
-				{
-					string reason = rendererProcess != null && rendererProcess.HasExited
-						? "renderer exited with code " + rendererProcess.ExitCode
-						: "first-frame handshake timed out";
-					Log("Renderer startup failed: " + reason + ". Restoring QQ Music.");
-					AbortFailedStartup();
-					return false;
-				}
-				RestartMouseHook();
-			}
-			Log("Started desktop renderer, pid=" + ((rendererProcess != null) ? rendererProcess.Id : 0));
-			return embedded;
+            rendererStartupClock = Stopwatch.StartNew();
+            timer.Interval = 50;
 		}
 		catch (Exception ex)
 		{
-			Log("Renderer launch failed: " + ex);
-			AbortFailedStartup();
-			return false;
-		}
-		finally
-		{
-			if (captureReady != IntPtr.Zero)
-			{
-				Native.CloseHandle(captureReady);
-			}
+            FailRendererStartup(ex.Message);
 		}
 	}
+
+    private void PollRendererStartup()
+    {
+        if (!enabled || suspended || exiting || !IsCurrentSourceWindow())
+        {
+            FailRendererStartup("selected source no longer available");
+            return;
+        }
+        if (!IsRendererAlive())
+        {
+            FailRendererStartup(rendererProcess == null ? "renderer did not start" :
+                "renderer exited with code " + rendererProcess.ExitCode);
+            return;
+        }
+        if (selectedPlayer == WallpaperPlayer.NetEase)
+        {
+            netEase.Request(qqWindow, false);
+            if (!netEase.KeepExistingCapture(qqWindow, out _))
+            {
+                FailRendererStartup("lyrics page no longer verified");
+                return;
+            }
+        }
+        if (!rendererSourceParked)
+        {
+            if (!rendererReady.WaitOne(0))
+            {
+                if (rendererStartupClock.ElapsedMilliseconds >= 10000) FailRendererStartup("first-frame handshake timed out");
+                return;
+            }
+            Log("STAGE 1 PASS: renderer presented the first frame from the selected player: " + selectedPlayer + ".");
+            if (!KeepSourceMaximizedBehindDesktop())
+            {
+                FailRendererStartup("could not park the selected player");
+                return;
+            }
+            rendererSourceParked = true;
+            rendererStartupClock.Restart();
+            return;
+        }
+        if (rendererStartupClock.ElapsedMilliseconds < 150) return;
+        EndRendererHandshake();
+        embedded = true;
+        ConfigureShortcuts(shortcutPreferences, playbackKeysEnabled, false);
+        RestartMouseHook();
+        Log("STAGE 2 COMPLETE: renderer and source geometry are verified.");
+        Log("Started desktop renderer, pid=" + rendererProcess.Id);
+        themeContext?.RequestBeginWallpaperSession();
+    }
+
+    private void FailRendererStartup(string reason)
+    {
+        Log("Renderer startup failed: " + reason);
+        nextEmbedAttempt = DateTime.UtcNow.AddSeconds(3);
+        AbortFailedStartup();
+    }
+
+    private void EndRendererHandshake()
+    {
+        if (rendererReady == null) return;
+        rendererReady.Close();
+        rendererReady = null;
+        rendererStartupClock = null;
+        rendererSourceParked = false;
+        if (timer != null) timer.Interval = MaintenanceIntervalMs;
+    }
 
 	private bool IsRendererAlive()
 	{
@@ -1197,12 +1221,17 @@ internal sealed partial class WallpaperContext : ApplicationContext
 	private void RestoreSourceState(bool showQQ)
 	{
 		if (!IsCurrentSourceWindow()) return;
+        bool restoreHidden = !showQQ && selectedPlayer == WallpaperPlayer.NetEase && (originalStyle & WsVisible) == 0;
 		Native.SetParent(qqWindow, originalParent);
 		Native.SetWindowLongPtr(qqWindow, -16, new IntPtr(originalStyle));
 		Native.SetWindowLongPtr(qqWindow, -20, new IntPtr(originalExStyle));
+		var placement = originalPlacement;
+        const uint hideWithoutActivation = 0x0080 | SwpNoActivate | 0x0004;
+		if (restoreHidden) placement.showCmd = 0;
 		Native.SetWindowPos(qqWindow, IntPtr.Zero, originalRect.Left, originalRect.Top,
-			originalRect.Right - originalRect.Left, originalRect.Bottom - originalRect.Top, 96u);
-		Native.SetWindowPlacement(qqWindow, ref originalPlacement);
+			originalRect.Right - originalRect.Left, originalRect.Bottom - originalRect.Top,
+            SwpFrameChanged | (restoreHidden ? hideWithoutActivation : SwpShowWindow));
+		Native.SetWindowPlacement(qqWindow, ref placement);
 		if (showQQ)
 		{
 			Native.ShowWindow(qqWindow, 9);
@@ -1212,6 +1241,7 @@ internal sealed partial class WallpaperContext : ApplicationContext
 
 	private void StopRenderer()
 	{
+        EndRendererHandshake();
 		Interlocked.Increment(ref playbackEpoch);
         playbackHotkeys?.Clear();
         if (controlPanel != null && !controlPanel.IsDisposed) controlPanel.SetShortcutStatus(playbackHotkeys, false);
@@ -3215,7 +3245,7 @@ internal sealed partial class WallpaperContext : ApplicationContext
 		if (IsCurrentSourceWindow())
 		{
 			Rectangle bounds = Screen.FromHandle(qqWindow).WorkingArea;
-			long wallpaperStyle = originalStyle & ~(WsCaption | WsThickFrame | WsSysMenu |
+			long wallpaperStyle = (originalStyle | WsVisible) & ~(WsCaption | WsThickFrame | WsSysMenu |
 				WsMinimizeBox | WsMaximizeBox);
 			// Keep the source eligible for DWM/WGC redirection while it is parked
 			// offscreen.  Re-applying QQ Music's WS_EX_NOREDIRECTIONBITMAP (or
