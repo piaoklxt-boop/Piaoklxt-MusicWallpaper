@@ -431,8 +431,10 @@ internal static class NetEaseRegression
                 monitor.Request(window, false);
                 Require(SpinWait.SpinUntil(() => Thread.VolatileRead(ref changes) == 1, 2000));
                 monitor.LyricScrollHint(window);
-                Require(SpinWait.SpinUntil(() => Thread.VolatileRead(ref reads) == 3, 2000));
-                Require(monitor.Latest(window)?.IsLyrics == true && changes == 1);
+                // The read counter advances before the worker publishes recovered input bounds.
+                Require(SpinWait.SpinUntil(() => Thread.VolatileRead(ref reads) == 3 &&
+                    monitor.Latest(window)?.IsLyrics == true, 2000));
+                Require(changes == 1);
                 monitor.LyricScrollHint(window);
                 Require(SpinWait.SpinUntil(() => Thread.VolatileRead(ref changes) == 2, 2000));
                 Require(reads == 5 && monitor.Latest(window)?.IsLyrics == false);
