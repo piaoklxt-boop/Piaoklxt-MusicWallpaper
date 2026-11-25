@@ -439,6 +439,39 @@ internal static class NetEaseRegression
             }
             finally { monitor.Reset(); }
         });
+        run("NetEase separates missing lyric subtrees from confirmed navigation", () =>
+        {
+            var window = new IntPtr(47);
+            var lyrics = new NetEasePage { Window = window, HasSongPage = true };
+            lyrics.Controls[NetEaseControl.Lyrics] = new Rectangle(10, 10, 100, 40);
+            var partial = new NetEasePage { Window = window, HasSongPage = true, MissedSubtree = true };
+            var missingList = new NetEasePage { Window = window, HasSongPage = true };
+            var comments = new NetEasePage { Window = window, HasSongPage = true };
+            comments.Controls[NetEaseControl.CommentsArea] = new Rectangle(10, 10, 100, 40);
+            int reads = 0, checks = 0;
+            var monitor = new NetEaseMonitor(h => {
+                int pass = Interlocked.Increment(ref reads);
+                return pass == 1 ? lyrics : pass <= 3 ? partial : pass <= 5 ? missingList : comments;
+            }, (h, c, valid) => false, last => Interlocked.Increment(ref checks) == 1 && last == lyrics);
+            try
+            {
+                monitor.Request(window, false);
+                Require(SpinWait.SpinUntil(() => monitor.Latest(window) == lyrics, 2000));
+                monitor.LyricScrollHint(window);
+                Require(SpinWait.SpinUntil(() => Thread.VolatileRead(ref checks) == 1, 2000));
+                Require(monitor.KeepExistingCapture(window, out var input) && input == null);
+                monitor.LyricScrollHint(window);
+                Require(SpinWait.SpinUntil(() => Thread.VolatileRead(ref checks) == 2, 2000));
+                Require(monitor.KeepExistingCapture(window, out input) && input == null);
+                typeof(NetEaseMonitor).GetField("lastLyricsCheck", System.Reflection.BindingFlags.NonPublic |
+                    System.Reflection.BindingFlags.Instance).SetValue(monitor, -16000L);
+                Require(!monitor.KeepExistingCapture(window, out input) && input == null);
+                monitor.LyricScrollHint(window);
+                Require(SpinWait.SpinUntil(() => monitor.Latest(window) == comments, 2000));
+                Require(!monitor.KeepExistingCapture(window, out input) && input == comments && checks == 2);
+            }
+            finally { monitor.Reset(); }
+        });
         run("NetEase keeps a verified renderer through expired controls without reusing them for input", () =>
         {
             var window = new IntPtr(47);

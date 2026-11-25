@@ -24,6 +24,7 @@ internal sealed class NetEaseMonitor
     private bool pendingStructure;
     private long next, completed, nextHint, nextToolbarHint;
     private NetEasePage page;
+    private bool controlsUnavailable;
 
     internal NetEaseMonitor() : this(NetEaseAccessibility.Read, NetEaseAccessibility.Invoke, NetEaseAccessibility.VerifyLyrics) { }
     internal NetEaseMonitor(Func<IntPtr, NetEasePage> read, Func<IntPtr, NetEaseControl, Func<bool>, bool> invoke,
@@ -56,7 +57,7 @@ internal sealed class NetEaseMonitor
     internal NetEasePage Latest(IntPtr window)
     {
         lock (gate)
-            return source != IntPtr.Zero && source == window && clock.ElapsedMilliseconds - completed < 3000 ? page : null;
+            return !controlsUnavailable && source != IntPtr.Zero && source == window && clock.ElapsedMilliseconds - completed < 3000 ? page : null;
     }
 
     // Capture can survive a slow provider. Input, theme sampling and initial attachment still use Latest.
@@ -170,6 +171,13 @@ internal sealed class NetEaseMonitor
         catch (ArgumentException) { return null; }
     }
 
+    private static bool UnidentifiedPage(NetEasePage result)
+    {
+        return result != null && !result.IsLyrics && !result.Hidden && !result.Minimized &&
+            !result.NeedsNativeStyleWindow && !result.Controls.ContainsKey(NetEaseControl.CommentsArea) &&
+            (result.HasSongPage || !result.Controls.ContainsKey(NetEaseControl.OpenLyrics));
+    }
+
     private void StartScan(IntPtr window, int delay, bool confirmToolbar = false)
     {
         if (busy) return;
@@ -193,10 +201,8 @@ internal sealed class NetEaseMonitor
                 lock (gate)
                 {
                     if (epoch != generation) return;
-                    confirmPage = page?.IsLyrics == true && result != null && !result.IsLyrics &&
-                        !result.Minimized && !result.HasPopup &&
-                        !result.Controls.ContainsKey(NetEaseControl.OpenLyrics) &&
-                        !result.Controls.ContainsKey(NetEaseControl.CommentsArea);
+                    confirmPage = page?.IsLyrics == true && UnidentifiedPage(result);
+                    if (confirmPage) controlsUnavailable = true;
                 }
                 if (confirmPage)
                 {
@@ -206,15 +212,22 @@ internal sealed class NetEaseMonitor
                     lock (gate) { if (epoch != generation) return; }
                     result = ReadPage(window);
                 }
-                if (result == null)
+                if (result == null || (confirmPage && UnidentifiedPage(result)))
                 {
                     NetEasePage previous;
-                    lock (gate) { if (generation != epoch) return; previous = page; }
+                    lock (gate)
+                    {
+                        if (generation != epoch) return;
+                        previous = page;
+                        controlsUnavailable = true;
+                    }
                     if (previous?.IsLyrics == true && verifyLyrics != null && verifyLyrics(previous))
                     {
                         lock (gate) { if (generation == epoch && page == previous) lastLyricsCheck = clock.ElapsedMilliseconds; }
+                        return;
                     }
-                    return;
+                    // A failed subtree cannot establish navigation. Keep the original 15 s deadline.
+                    if (result == null || result.MissedSubtree || result.HasSongPage) return;
                 }
                 bool expand, changed;
                 lock (gate)
@@ -223,6 +236,7 @@ internal sealed class NetEaseMonitor
                     // Only a complete read can publish new input bounds.
                     changed = (page?.IsLyrics == true) != result.IsLyrics;
                     completed = clock.ElapsedMilliseconds;
+                    controlsUnavailable = false;
                     if (result.IsLyrics) lastLyricsCheck = completed;
                     if (delay == 0 && completed - started < 350 && CanSlowRefresh(page, result))
                         next = started + 2100;

@@ -31,6 +31,7 @@ internal sealed class NetEasePage
     }
     internal Rectangle SourceBounds, SongViewport;
     internal bool HasSongPage, Minimized, Hidden;
+    internal bool MissedSubtree;
     internal int[] LyricsPath;
     internal int SongDepth;
     internal bool CanAttach(IntPtr source, bool visible) => Window == source && IsLyrics && Hidden == !visible;
@@ -535,8 +536,7 @@ internal static class NetEaseAccessibility
                 bar |= id == "page_pc_mini_bar";
                 if (song && id == "mod_pc_lyric_record" && test == "tid_lyricdisplay_list")
                 {
-                    Add(NetEaseControl.Lyrics, node);
-                    if (page.IsLyrics)
+                    if (Add(NetEaseControl.Lyrics, node))
                     {
                         page.LyricsPath = new int[depth];
                         Array.Copy(path, page.LyricsPath, depth);
@@ -589,8 +589,8 @@ internal static class NetEaseAccessibility
             {
                 path[depth] = index;
                 try { Visit(node.get_accChild(index) as IAccessible, depth + 1, song, bar, order); }
-                catch (COMException) { }
-                catch (ArgumentException) { }
+                catch (COMException) { page.MissedSubtree = true; }
+                catch (ArgumentException) { page.MissedSubtree = true; }
             }
         }
 
@@ -925,17 +925,18 @@ internal static class NetEaseAccessibility
             page.PositionFraction = fraction;
         }
 
-        private void Add(NetEaseControl control, IAccessible node)
+        private bool Add(NetEaseControl control, IAccessible node)
         {
             node.accLocation(out int x, out int y, out int width, out int height, 0);
             var rect = new Rectangle(x, y, width, height);
-            if (control == NetEaseControl.Lyrics && !NetEasePage.LyricsVisibleIn(page.SongViewport, rect)) return;
-            if (control == NetEaseControl.CommentsArea && !page.SongViewport.IntersectsWith(rect)) return;
-            if (width <= 0 || height <= 0 || (!page.Minimized && !page.SourceBounds.IntersectsWith(rect)) || duplicates.Contains(control)) return;
+            if (control == NetEaseControl.Lyrics && !NetEasePage.LyricsVisibleIn(page.SongViewport, rect)) return false;
+            if (control == NetEaseControl.CommentsArea && !page.SongViewport.IntersectsWith(rect)) return false;
+            if (width <= 0 || height <= 0 || (!page.Minimized && !page.SourceBounds.IntersectsWith(rect)) || duplicates.Contains(control)) return false;
             if (page.Controls.ContainsKey(control))
-            { duplicates.Add(control); page.Controls.Remove(control); Actions.Remove(control); return; }
+            { duplicates.Add(control); page.Controls.Remove(control); Actions.Remove(control); return false; }
             page.Controls.Add(control, rect);
             Actions.Add(control, node);
+            return true;
         }
     }
 }
