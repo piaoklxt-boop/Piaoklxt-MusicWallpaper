@@ -37,13 +37,13 @@ internal static class Program
         if (args.Length > 1 && args[0] == "--appearance-fixture") return AppearanceSurfacesRegression.VerifyOfficeFixture(new IntPtr(long.Parse(args[1])));
         if (args.Length > 0 && args[0] == "--netease-probe") return NetEaseRegression.Probe(args);
         filter = args.Length > 0 ? args[0] : null;
+        typeof(AppPaths).GetField("LogPath", BindingFlags.Static | BindingFlags.Public)
+            .SetValue(null, Path.Combine(AppDomain.CurrentDomain.BaseDirectory, "controller-regression.log"));
         NetEaseRegression.Register(Run);
         Run("NetEase stationary drag rechecks the native rail before its single click", NetEaseStationaryDrag);
         Run("NetEase passive restore preserves the tray window after capture", HiddenCaptureRestoresTray);
         Run("Renderer startup yields until ready and recovers on early process exit", RendererExitsBeforeReady);
         Run("NetEase remembers the native page only for the same returning window", NetEaseHiddenSource);
-        typeof(AppPaths).GetField("LogPath", BindingFlags.Static | BindingFlags.Public)
-            .SetValue(null, Path.Combine(AppDomain.CurrentDomain.BaseDirectory, "controller-regression.log"));
         Run("comment invocation uses the active launcher from duplicate player bars",
             CommentInvocationUsesActiveLauncher);
         Run("missing comment controls do not dispatch a click", MissingCommentDoesNotClick);
