@@ -98,7 +98,8 @@ internal sealed class ExplorerThemeRuntime : IDisposable
             // Seed binaries only when stopped. Live configuration must never
             // unload every extension or briefly overwrite preferences with defaults.
             if (!wasRunning) CopyTree(Path.Combine(runtimeDirectory, "Seed"), dataDirectory);
-            EnsureFolderSizeLibrary();
+            EnsureModuleLibrary(FolderSizeLibrary);
+            EnsureModuleLibrary("windows-11-file-explorer-styler_1.7_piaoklxt13.dll");
             explorerChanged = WriteModuleConfiguration(active, appearance, false);
             taskbarChanged = WriteModuleConfiguration(taskbarActive, appearance, true);
             folderChanged = WriteFolderSizeConfiguration(folderActive, appearance);
@@ -140,13 +141,13 @@ internal sealed class ExplorerThemeRuntime : IDisposable
         RuntimeLog.Write("Bundled appearance runtime started; awaiting desktop health check.");
     }
 
-    private void EnsureFolderSizeLibrary()
+    private void EnsureModuleLibrary(string library)
     {
         if (host != null) return; // Isolated transaction tests provide their own host.
-        string relative = Path.Combine("Engine/Mods/64", FolderSizeLibrary);
+        string relative = Path.Combine("Engine/Mods/64", library);
         string source = Path.Combine(runtimeDirectory, "Seed", relative);
         string target = Path.Combine(dataDirectory, relative);
-        if (!File.Exists(source)) throw new InvalidOperationException("缺少文件夹大小组件，请使用完整安装包。");
+        if (!File.Exists(source)) throw new InvalidOperationException("缺少资源管理器组件，请使用完整安装包。");
         // New, versioned module only: never unload or overwrite live XAML modules.
         if (File.Exists(target)) return;
         Directory.CreateDirectory(Path.GetDirectoryName(target));

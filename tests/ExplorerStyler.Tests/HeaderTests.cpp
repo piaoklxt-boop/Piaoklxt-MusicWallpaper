@@ -152,9 +152,9 @@ bool TestDragBackdrop() {
     g_settings.acrylicGray = 33; g_settings.acrylicOpacity = 25;
     SetAccentBlurBehind(window,true);
     bool idle = observedAccent == 4 && observedColor == 0x19212121;
-    SendMessageW(window,WM_ENTERSIZEMOVE,0,0);
-    bool moving = observedAccent == 2 && observedColor == 0xFF212121;
     int before = accentWrites;
+    SendMessageW(window,WM_ENTERSIZEMOVE,0,0);
+    bool moving = observedAccent == 4 && observedColor == 0x19212121 && accentWrites == before;
     SendMessageW(window,WM_ENTERSIZEMOVE,0,0);
     RECT rectangle{0,0,400,300};
     for(int i=0;i<200;i++) {
@@ -164,22 +164,23 @@ bool TestDragBackdrop() {
     bool stable = accentWrites == before;
     SetAccentBlurBehind(other,true);
     bool isolated = observedAccent == 4;
+    before = accentWrites;
     SendMessageW(window,WM_EXITSIZEMOVE,0,0);
-    bool restored = observedAccent == 4 && observedColor == 0x19212121;
+    bool restored = accentWrites == before && observedAccent == 4 && observedColor == 0x19212121;
     before = accentWrites;
     SendMessageW(window,WM_EXITSIZEMOVE,0,0);
     restored &= accentWrites == before;
     SendMessageW(window,WM_ENTERSIZEMOVE,0,0);
     g_settings.acrylicGray = 80; g_settings.acrylicOpacity = 100;
     SetAccentBlurBehind(window,true);
-    bool changed = observedAccent == 2 && observedColor == 0xFF505050;
+    bool changed = observedAccent == 4 && observedColor == 0x64505050;
     SendMessageW(window,WM_EXITSIZEMOVE,0,0);
     changed &= observedAccent == 4 && observedColor == 0x64505050;
     SendMessageW(window,WM_ENTERSIZEMOVE,0,0);
     SetAccentBlurBehind(window,false);
     before = accentWrites;
     SendMessageW(window,WM_EXITSIZEMOVE,0,0);
-    bool removed = !GetPropW(window,kExplorerDragState) && accentWrites == before;
+    bool removed = accentWrites == before;
     SetAccentBlurBehind(window,true);
     bool reenabled = observedAccent == 4;
     SendMessageW(window,WM_ENTERSIZEMOVE,0,0);
@@ -188,7 +189,7 @@ bool TestDragBackdrop() {
     bool destroyed = accentWrites == before;
     SetAccentBlurBehind(other,false); DestroyWindow(other);
     g_settings = saved; SetExplorerComposition = original;
-    printf("Drag backdrop: idle=%d movingSolid=%d noPerMoveWrites=%d restored=%d isolated=%d settings=%d disabled=%d reenabled=%d destroyed=%d\n",
+    printf("Drag backdrop: idle=%d movingAcrylic=%d noPerMoveWrites=%d restored=%d isolated=%d settings=%d disabled=%d reenabled=%d destroyed=%d\n",
         idle,moving,stable,restored,isolated,changed,removed,reenabled,destroyed);
     return idle && moving && stable && restored && isolated && changed && removed && reenabled && destroyed;
 }
@@ -214,7 +215,7 @@ bool TestCompositorDragState() {
     SetExplorerComposition = original; forwardComposition = nullptr;
     printf("Native compositor accepted=%d; requested idle=%d moving=%d restored=%d\n",
         compositionAccepted, idle, moving, restored);
-    return compositionAccepted && idle == 4 && moving == 2 && restored == 4;
+    return compositionAccepted && idle == 4 && moving == 4 && restored == 4;
 }
 
 int main() {

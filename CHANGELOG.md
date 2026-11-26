@@ -1,6 +1,10 @@
 # Changelog
 
-## Unreleased — 1.7.7 candidate
+## Unreleased — 1.7.8 candidate
+
+- 资源管理器拖动和缩放时保留亚克力模糊、透明度和主题配色。
+
+## 1.7.7 candidate
 
 - 文件资源管理器的顶部和导航栏在起拖和松手时保持配色，消除等待下一次动画刷新造成的原色闪现。
 
