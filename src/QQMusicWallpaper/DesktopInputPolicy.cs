@@ -336,13 +336,15 @@ internal sealed class AccessibleTreeSnapshot
 		return found;
 	}
 
+    internal const string LyricsMarker = "收起歌曲详情页";
+
     internal bool IsLyricsPage(Rectangle source, bool allowRetracted = true)
     {
         bool above = false, below = false;
         foreach (var node in nodes)
         {
             string identity = string.IsNullOrWhiteSpace(node.Description) ? node.Name : node.Description;
-            if (node.Hidden || node.Unavailable || node.Role != 43 || identity != "收起歌曲详情页") continue;
+            if (node.Hidden || node.Unavailable || node.Role != 43 || identity != LyricsMarker) continue;
             var button = node.Bounds;
             if (source.IntersectsWith(button)) return true;
             // QQ slides both detail toolbars just outside opposite edges while lyrics stay visible.

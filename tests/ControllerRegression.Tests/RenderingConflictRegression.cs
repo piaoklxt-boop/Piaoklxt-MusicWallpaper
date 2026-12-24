@@ -3,6 +3,7 @@ using System.Diagnostics;
 using System.Drawing;
 using System.Reflection;
 using System.Runtime.Serialization;
+using System.Runtime.InteropServices;
 using System.Threading;
 using System.Windows.Forms;
 using Microsoft.Win32;
@@ -22,6 +23,7 @@ internal static class RenderingConflictRegression
         run("render conflict palette and tone do not dictate Windows black or white theme", ColorIndependence);
         run("render conflict unchanged registry colors do not rebroadcast or force a dark taskbar", RegistryChanges);
         run("render conflict taskbar transparency works without acrylic", TaskbarTransparency);
+        run("render conflict theme notification queues the payload-free second message", NotificationOrder);
         run("render conflict native theme messages time out on an unresponsive receiver", NativeTimeout);
     }
     private static void Assert(bool condition,string message) { if(!condition)throw new Exception(message); }
@@ -156,6 +158,27 @@ internal static class RenderingConflictRegression
             }
         }
     }
+    private sealed class OrderedReceiver : NativeWindow, IDisposable
+    {
+        internal string Seen = "";
+        internal OrderedReceiver() { CreateHandle(new CreateParams { Parent = new IntPtr(-3) }); }
+        protected override void WndProc(ref Message message)
+        {
+            if (message.Msg == 0x1A) Seen += Marshal.PtrToStringUni(message.LParam);
+            if (message.Msg == 0x31A) Seen += "Theme";
+            base.WndProc(ref message);
+        }
+        public void Dispose() { DestroyHandle(); }
+    }
+    private static void NotificationOrder()
+    {
+        using var receiver = new OrderedReceiver();
+        Assert(ThemeRegistry.SendSettings(receiver.Handle) == 0 && ThemeRegistry.QueueTheme(receiver.Handle) && receiver.Seen == "ImmersiveColorSet",
+            "Settings string lost or second notification still synchronous");
+        Application.DoEvents();
+        Assert(receiver.Seen == "ImmersiveColorSetTheme", "Queued theme message missing or reordered");
+    }
+
     private sealed class SlowReceiver : NativeWindow
     {
         internal SlowReceiver(){CreateHandle(new CreateParams{Parent=new IntPtr(-3)});}
@@ -175,7 +198,8 @@ internal static class RenderingConflictRegression
             thread.SetApartmentState(ApartmentState.STA);thread.Start();Assert(ready.WaitOne(1000),"Native receiver unavailable");
             try
             {
-                var watch=Stopwatch.StartNew();bool delivered=ThemeRegistry.NotifyWindow(handle);
+                var watch=Stopwatch.StartNew();bool delivered=ThemeRegistry.SendSettings(handle) == 0;
+                Assert(ThemeRegistry.QueueTheme(handle), "Could not queue repaint to slow receiver");
                 Assert(!delivered && watch.ElapsedMilliseconds<500,"Native theme notification exceeded its recipient deadline");
             }
             finally {Native.PostMessage(handle,0x10,IntPtr.Zero,IntPtr.Zero);thread.Join(2000);}

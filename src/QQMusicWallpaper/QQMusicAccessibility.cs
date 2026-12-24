@@ -71,6 +71,97 @@ internal static class QQMusicAccessibility
         return new AccessibleTreeSnapshot(nodes.ToArray());
     }
 
+    // The theme worker needs only the detail-page markers. Keep child indexes
+    // between probes, never COM objects, button rectangles or a positive result.
+    internal sealed class LyricsMarkers
+    {
+        private readonly List<int[]> paths = new List<int[]>();
+        private readonly int[] path = new int[MaxDepth + 1];
+
+        internal bool CheckWindow(IntPtr window, Rectangle bounds)
+        {
+            Guid iid = typeof(IAccessible).GUID;
+            object root = null;
+            return AccessibleObjectFromWindow(window, ObjIdClient, ref iid, ref root) == 0 &&
+                root is IAccessible tree && Check(tree, bounds);
+        }
+
+        internal bool Check(IAccessible root, Rectangle bounds)
+        {
+            var markers = new List<AccessibleNodeSnapshot>();
+            foreach (int[] route in paths)
+            {
+                try
+                {
+                    IAccessible parent = root;
+                    for (int depth = 0; depth < route.Length; depth++)
+                    {
+                        int index = route[depth];
+                        var child = parent.get_accChild(index) as IAccessible;
+                        if (depth == route.Length - 1)
+                            Append(child ?? parent, child == null ? index : 0, markers);
+                        else if (child == null || (Convert.ToInt64(child.get_accState(0)) & StateInvisible) != 0)
+                            break;
+                        parent = child;
+                    }
+                }
+                catch (Exception) { /* Child was removed or replaced. Rediscover below. */ }
+            }
+            if (Confirmed(markers, bounds)) return true;
+            paths.Clear();
+            markers.Clear();
+            int visited = 0;
+            Find(root, 0, ref visited, markers);
+            return Confirmed(markers, bounds);
+        }
+
+        private static bool Confirmed(List<AccessibleNodeSnapshot> markers, Rectangle bounds) =>
+            markers.Count > 0 && new AccessibleTreeSnapshot(markers.ToArray()).IsLyricsPage(bounds);
+
+        private void Find(IAccessible parent, int depth, ref int visited, List<AccessibleNodeSnapshot> markers)
+        {
+            if (depth > MaxDepth || visited >= MaxNodes) return;
+            int count;
+            try { count = parent.accChildCount; } catch { return; }
+            for (int i = 1; i <= count && visited < MaxNodes; i++)
+            {
+                visited++;
+                path[depth] = i;
+                IAccessible child = null;
+                try { child = parent.get_accChild(i) as IAccessible; } catch { }
+                try
+                {
+                    var node = child ?? parent;
+                    int id = child == null ? i : 0;
+                    long state = Convert.ToInt64(node.get_accState(id));
+                    if ((state & StateInvisible) != 0) continue;
+                    if (Append(node, id, markers, state) && paths.Count < 8)
+                    {
+                        var route = new int[depth + 1];
+                        Array.Copy(path, route, route.Length);
+                        paths.Add(route);
+                    }
+                }
+                catch { continue; }
+                if (child != null) Find(child, depth + 1, ref visited, markers);
+            }
+        }
+
+        private static bool Append(IAccessible node, int id, List<AccessibleNodeSnapshot> markers, long? knownState = null)
+        {
+            long state = knownState ?? Convert.ToInt64(node.get_accState(id));
+            if ((state & (StateInvisible | 1)) != 0 || Convert.ToInt32(node.get_accRole(id)) != 43) return false;
+            string identity = null;
+            try { identity = node.get_accDescription(id); } catch { }
+            if (string.IsNullOrWhiteSpace(identity)) identity = node.get_accName(id);
+            if (identity != AccessibleTreeSnapshot.LyricsMarker) return false;
+            node.accLocation(out int x, out int y, out int w, out int h, id);
+            if (w <= 0 || h <= 0) return false;
+            markers.Add(new AccessibleNodeSnapshot(identity, "", "", 43, false, 0, new Rectangle(x,y,w,h)));
+            return true;
+        }
+    }
+
     internal static bool AccessTextValue(IAccessible accessible, AccessibleNodeSnapshot target, bool write, ref string value)
     {
         if (target.Role != 42 || target.ReadOnly || target.Hidden || target.Unavailable) return false;

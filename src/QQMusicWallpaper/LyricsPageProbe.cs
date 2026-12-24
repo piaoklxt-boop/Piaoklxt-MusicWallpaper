@@ -17,18 +17,22 @@ internal sealed class LyricsPageProbe
     private bool busy, lyrics;
     private long next, expires;
 
-    internal LyricsPageProbe() : this(ReadPage) { }
+    private readonly QQMusicAccessibility.LyricsMarkers markers = new QQMusicAccessibility.LyricsMarkers();
+    internal LyricsPageProbe() { read = ReadPage; }
     internal LyricsPageProbe(Func<IntPtr, bool> read) { this.read = read; }
 
-    private static bool ReadPage(IntPtr window)
+    private bool ReadPage(IntPtr window)
     {
         using var dpi = new SurfaceDpiScope();
         uint pid;
         Native.GetWindowThreadProcessId(window, out pid);
-        if (!ProcessIdentity.Matches(pid, "QQMusic") || !Native.GetWindowRect(window, out var bounds)) return false;
-        var snapshot = QQMusicAccessibility.CaptureSnapshot(window);
+        if (!ProcessIdentity.Matches(pid, "QQMusic") || Native.IsIconic(window) ||
+            !Native.GetWindowRect(window, out var bounds)) return false;
+        bool confirmed = markers.CheckWindow(window, Rectangle.FromLTRB(bounds.Left, bounds.Top, bounds.Right, bounds.Bottom));
         Native.GetWindowThreadProcessId(window, out uint after);
-        return pid == after && snapshot.IsLyricsPage(Rectangle.FromLTRB(bounds.Left, bounds.Top, bounds.Right, bounds.Bottom));
+        return confirmed && pid == after && !Native.IsIconic(window) &&
+            Native.GetWindowRect(window, out var end) && end.Left == bounds.Left && end.Top == bounds.Top &&
+            end.Right == bounds.Right && end.Bottom == bounds.Bottom;
     }
 
     internal bool Check(IntPtr window)

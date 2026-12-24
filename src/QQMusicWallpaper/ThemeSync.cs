@@ -1,5 +1,7 @@
 using System;
 using System.Diagnostics;
+using System.Collections.Generic;
+using System.Threading.Tasks;
 using System.Drawing;
 using System.IO;
 using System.Runtime.InteropServices;
@@ -497,7 +499,7 @@ namespace QQMusicWallpaperThemeSync
         private const string Explorer = @"Software\Microsoft\Windows\CurrentVersion\Explorer\Accent";
         private const string Personalize = @"Software\Microsoft\Windows\CurrentVersion\Themes\Personalize";
         private const string Desktop = @"Control Panel\Desktop";
-        [DllImport("user32.dll", CharSet = CharSet.Unicode)] private static extern IntPtr SendMessageTimeout(IntPtr hwnd, uint msg, IntPtr wp, string lp, uint flags, uint timeout, out IntPtr result);
+        [DllImport("user32.dll", CharSet = CharSet.Unicode, SetLastError = true)] private static extern IntPtr SendMessageTimeout(IntPtr hwnd, uint msg, IntPtr wp, string lp, uint flags, uint timeout, out IntPtr result);
 
         public static void Backup(string path)
         {
@@ -668,26 +670,54 @@ namespace QQMusicWallpaperThemeSync
         private static void DeliverNotifications()
         {
             var elapsed = Stopwatch.StartNew(); int delayed = 0, visited = 0;
+            uint self;
+            using (var process = Process.GetCurrentProcess()) self = (uint)process.Id;
+            var groups = new Dictionary<uint, List<IntPtr>>();
             QQMusicWallpaper.Native.EnumWindows((window, unused) =>
             {
-                uint pid; QQMusicWallpaper.Native.GetWindowThreadProcessId(window, out pid);
-                if (pid == (uint)Process.GetCurrentProcess().Id) return true;
+                uint thread = QQMusicWallpaper.Native.GetWindowThreadProcessId(window, out uint pid);
+                if (thread == 0 || pid == self) return true;
+                if (!groups.TryGetValue(thread, out var list)) groups.Add(thread, list = new List<IntPtr>());
+                list.Add(window);
                 visited++;
-                if (!NotifyWindow(window)) delayed++;
                 return true;
             }, IntPtr.Zero);
-            if (delayed > 0 || elapsed.ElapsedMilliseconds > 1500)
-                QQMusicWallpaper.RuntimeLog.Write("Theme notification batch: windows=" + visited + "; delayed=" + delayed + "; elapsedMs=" + elapsed.ElapsedMilliseconds);
+            // A queued redraw can stall the next settings message on the same
+            // UI thread. Finish the settings phase before scheduling redraws.
+            int denied = 0, failed = 0, unqueued = 0;
+            Parallel.ForEach(groups, new ParallelOptions { MaxDegreeOfParallelism = 4 }, group =>
+            {
+                foreach (var window in group.Value)
+                {
+                    if (QQMusicWallpaper.Native.GetWindowThreadProcessId(window, out _) != group.Key) continue;
+                    int error = SendSettings(window);
+                    if (error == 1460) Interlocked.Increment(ref delayed);
+                    else if (error == 5) Interlocked.Increment(ref denied);
+                    else if (error != 0) Interlocked.Increment(ref failed);
+                }
+            });
+            foreach (var group in groups)
+                foreach (var window in group.Value)
+                    if (QQMusicWallpaper.Native.GetWindowThreadProcessId(window, out _) == group.Key &&
+                        !QueueTheme(window)) unqueued++;
+            if (delayed + denied + failed + unqueued > 0 || elapsed.ElapsedMilliseconds > 1500)
+                QQMusicWallpaper.RuntimeLog.Write("Theme notification batch: windows=" + visited +
+                    "; timeouts=" + delayed + "; denied=" + denied + "; otherFailures=" + failed +
+                    "; unqueued=" + unqueued + "; elapsedMs=" + elapsed.ElapsedMilliseconds);
         }
 
-        internal static bool NotifyWindow(IntPtr window)
+        internal static int SendSettings(IntPtr window)
         {
-            IntPtr result;
-            // Explicit recipients avoid HWND_BROADCAST's timeout multiplication.
-            // These calls run only on the coalescing notification worker.
-            bool settings = SendMessageTimeout(window, 0x001A, IntPtr.Zero, "ImmersiveColorSet", 0x23, 100, out result) != IntPtr.Zero;
-            bool theme = SendMessageTimeout(window, 0x031A, IntPtr.Zero, null, 0x23, 100, out result) != IntPtr.Zero;
-            return settings && theme;
+            // A string payload must be sent synchronously. Keep the full
+            // response budget for each recipient, including hidden listeners.
+            if (SendMessageTimeout(window, 0x001A, IntPtr.Zero, "ImmersiveColorSet", 0x23, 100, out _) != IntPtr.Zero)
+                return 0;
+            int error = Marshal.GetLastWin32Error();
+            return error == 0 ? -1 : error;
         }
+
+        // WM_THEMECHANGED has no pointer payload. Never wait on it.
+        internal static bool QueueTheme(IntPtr window) =>
+            QQMusicWallpaper.Native.PostMessage(window, 0x031A, IntPtr.Zero, IntPtr.Zero);
     }
 }

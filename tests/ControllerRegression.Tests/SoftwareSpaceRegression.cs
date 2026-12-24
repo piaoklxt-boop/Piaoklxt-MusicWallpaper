@@ -10,6 +10,7 @@ internal static class SoftwareSpaceRegression
 {
     internal static void Register(Action<string, Action> run)
     {
+        run("lyrics scope revalidates marker paths without rescanning unrelated children", MarkerPaths);
         run("software space captures deep navigation and excludes inactive descendants", CaptureTree);
         run("software space text writes verify the live semantic identity", TextValue);
         run("software space taskbar preferences survive save and clamp configuration", TaskbarSettings);
@@ -17,6 +18,31 @@ internal static class SoftwareSpaceRegression
         run("software space controls submit taskbar and palette choices", PanelChoices);
     }
     private static void Assert(bool value, string message) { if (!value) throw new Exception(message); }
+    private static void MarkerPaths()
+    {
+        var bounds = new Rectangle(-500, 0, 400, 300);
+        var button = new Node(AccessibleTreeSnapshot.LyricsMarker, AccessibleRole.PushButton, new Rectangle(-450,10,30,20));
+        var unrelated = new Node("", AccessibleRole.Pane, bounds);
+        var branch = new Node("", AccessibleRole.Client, bounds, button);
+        var root = new Node("", AccessibleRole.Client, bounds, unrelated, branch);
+        var probe = new QQMusicAccessibility.LyricsMarkers();
+        Assert(probe.Check(root,bounds) && unrelated.Reads > 0, "Initial discovery missed the marker");
+        unrelated.Reads = 0;
+        Assert(probe.Check(root,bounds) && unrelated.Reads == 0, "Warm probe rescanned the tree");
+        branch.Flags = AccessibleStates.Invisible;
+        Assert(!probe.Check(root,bounds), "A hidden ancestor confirmed the page");
+        branch.Flags = 0;
+        Assert(probe.Check(root,bounds), "Page did not recover");
+        button.Caption = "Home";
+        Assert(!probe.Check(root,bounds), "Replaced button confirmed a stale path");
+        button.Caption = AccessibleTreeSnapshot.LyricsMarker;
+        Assert(probe.Check(root,bounds), "No marker after recovery");
+        var moved = new Node("", AccessibleRole.Client, bounds, branch, unrelated);
+        Assert(probe.Check(moved,bounds), "Moved button was not rediscovered");
+        button.Flags = AccessibleStates.Unavailable;
+        Assert(!probe.Check(moved,bounds), "Disabled button confirmed the page");
+    }
+
     private static void CaptureTree()
     {
         using (var form = new TreeFixture())
@@ -119,7 +145,8 @@ internal static class SoftwareSpaceRegression
         public string get_accValue(object child) { return Value; }
         public void set_accValue(object child, string value) { Value = value; }
         public object get_accRole(object child) { return (int)role; }
-        public object get_accState(object child) { return (int)Flags; }
+        internal int Reads;
+        public object get_accState(object child) { Reads++; return (int)Flags; }
         public string get_accDescription(object child) { return ""; }
         public string get_accDefaultAction(object child) { return ""; }
         public string get_accHelp(object child) { return ""; }
