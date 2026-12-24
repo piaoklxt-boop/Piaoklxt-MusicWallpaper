@@ -19,6 +19,7 @@ internal static class NativeLyricsColorRegression
         run("native lyrics color rejects cyclic oversized or changing native trees", InvalidTree);
         run("native lyrics color rejects mixed reads during a property update", UpdatingProperty);
         run("native lyrics color validates loaded binary identity", ImageIdentity);
+        run("native lyrics color accepts both verified pairs and rejects mixed modules", VerifiedPairs);
         run("native lyrics color production sampler updates without a control or renderer", ProductionSampler);
         run("native lyrics color applies small authoritative property changes", SmallChange);
         run("native lyrics color survives a fault at every property read and recovers", ReadFaults);
@@ -84,6 +85,34 @@ internal static class NativeLyricsColorRegression
         };
         Assert(!QQMusicThemeProperties.TryRead(read,Fixture.Image,out color,out light),"A color changing halfway through the read was published.");
     }
+    private static void VerifiedPairs()
+    {
+        const string gf81 = "4585FA83FDC18220F9F1EC297325AE34D99EB84E1F78D30267F3626D96B5EB9F";
+        const string qq81 = "F41EFBC57FCC91F5B2216FE20BCFA1CF56305BB5B23BEBAA843A4B348730D6A2";
+        const string gf92 = "F83E0E83F2549D0690A0DD96C43DF7E51B1907D50DCDE25347E2272EBCBDE77C";
+        const string qq92 = "AB65A73B6B886CA26EB8B2A06F2A2F42F7B9DB51892DEA403481AB5F6667FE5E";
+        var prior = QQMusicThemeProperties.Identify(gf81, qq81);
+        var current = QQMusicThemeProperties.Identify(gf92, qq92);
+        Assert(QQMusicThemeProperties.Identify(gf81, qq92) == null &&
+            QQMusicThemeProperties.Identify(gf92, qq81) == null &&
+            QQMusicThemeProperties.Identify(gf92, "unknown") == null, "Mixed hashes accepted");
+        var m = new Fixture();
+        const uint gf = Fixture.Image, qq = 0x20000000;
+        void Header(uint address, uint time, uint size)
+        {
+            m.Fill(address,256);
+            m.Word(address,0x5a4d); m.Word(address+60,128);
+            m.Word(address+128,0x4550); m.Word(address+132,0x14c);
+            m.Word(address+136,time); m.Word(address+152,0x10b); m.Word(address+208,size);
+        }
+        Header(gf,0x6825caf3,0x292000); Header(qq,0x6aed9823,0xe1c000);
+        Assert(prior.Matches(m.Read,gf,qq) && !current.Matches(m.Read,gf,qq), "22.81 header mismatch");
+        Header(gf,0x6aea9749,0x292000);
+        Assert(!prior.Matches(m.Read,gf,qq) && !current.Matches(m.Read,gf,qq), "Mixed headers accepted");
+        Header(qq,0x6b210f65,0xe52000);
+        Assert(current.Matches(m.Read,gf,qq) && !prior.Matches(m.Read,gf,qq), "22.92 header mismatch");
+    }
+
     private static void ImageIdentity()
     {
         var memory=new Fixture();memory.Fill(Fixture.Image,256);

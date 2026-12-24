@@ -24,7 +24,27 @@ internal static class QQMusicThemeProperties
     private static int checkedPid;
     private static long checkedStart;
     private static uint gfBase, qqBase;
-    private static bool compatible;
+    internal sealed class Profile
+    {
+        private readonly uint gfTime, qqTime, qqSize;
+        internal Profile(uint gfTime, uint qqTime, uint qqSize)
+        { this.gfTime = gfTime; this.qqTime = qqTime; this.qqSize = qqSize; }
+
+        internal bool Matches(Func<uint, int, byte[]> read, uint gf, uint qq) =>
+            ImageMatches(read, gf, gfTime, 0x292000) && ImageMatches(read, qq, qqTime, qqSize);
+    }
+
+    // Both releases use the same GF service ABI. Never mix modules across releases.
+    internal static Profile Identify(string gf, string qq)
+    {
+        if (gf == GfHash && qq == QqHash) return new Profile(0x6825caf3, 0x6aed9823, 0xe1c000);
+        if (gf == "F83E0E83F2549D0690A0DD96C43DF7E51B1907D50DCDE25347E2272EBCBDE77C" &&
+            qq == "AB65A73B6B886CA26EB8B2A06F2A2F42F7B9DB51892DEA403481AB5F6667FE5E")
+            return new Profile(0x6aea9749, 0x6b210f65, 0xe52000);
+        return null;
+    }
+
+    private static Profile profile;
     private static string lastStatus;
 
     internal static ThemeSample ReadCurrent()
@@ -39,19 +59,18 @@ internal static class QQMusicThemeProperties
                 long start = player.StartTime.ToUniversalTime().Ticks;
                 if (checkedPid != player.Id || checkedStart != start)
                 {
-                    compatible = false;
+                    profile = null;
                     ModuleEntry gf, qq;
                     if (!FindModules(player.Id, out gf, out qq)) return Status("QQ Music theme modules are not loaded.");
-                    compatible = FileHash(gf.Path) == GfHash && FileHash(qq.Path) == QqHash;
+                    profile = Identify(FileHash(gf.Path), FileHash(qq.Path));
                     gfBase = checked((uint)gf.Base.ToInt64());
                     qqBase = checked((uint)qq.Base.ToInt64());
                     checkedPid = player.Id; checkedStart = start;
                 }
-                if (!compatible) return Status("QQ Music build has no verified native color layout; retaining the last property color.");
+                if (profile == null) return Status("QQ Music build has no verified native color layout; retaining the last property color.");
                 using (var memory = new ProcessMemory(player.Id))
                 {
-                    if (!ImageMatches(memory.Read, gfBase, 0x6825caf3, 0x292000) ||
-                        !ImageMatches(memory.Read, qqBase, 0x6aed9823, 0xe1c000))
+                    if (!profile.Matches(memory.Read, gfBase, qqBase))
                         return Status("Loaded QQ Music modules differ from the verified color layout.");
                     Color color; double light;
                     if (!TryRead(memory.Read, gfBase, out color, out light))
