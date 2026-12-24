@@ -279,6 +279,8 @@ internal sealed partial class WallpaperContext : ApplicationContext
 	private DateTime lastHoverForwarded = DateTime.MinValue;
 
 	private bool sourcePresented;
+	private bool minimizePending;
+	private int minimizeRetryAt;
 
 	private volatile Rectangle[] qqInteractiveAreas = new Rectangle[0];
 
@@ -361,7 +363,7 @@ internal sealed partial class WallpaperContext : ApplicationContext
 	private bool checkingForUpdates;
 	private ControlPanelForm controlPanel;
 
-	public WallpaperContext(bool startSuspended = false)
+	public WallpaperContext(bool startSuspended = false, bool verifyCapture = false)
 	{
 		suspended = startSuspended;
 		AppPaths.Ensure();
@@ -370,7 +372,7 @@ internal sealed partial class WallpaperContext : ApplicationContext
 		qqPath = QQMusicLocator.Detect(settings);
 		rendererPath = Path.Combine(AppPaths.BaseDirectory,
 			"Piaoklxt-MusicWallpaperRenderer.exe");
-		StartupManager.ApplyDefault(settings);
+		if (!verifyCapture) StartupManager.ApplyDefault(settings);
 		CleanupOrphanedRenderers();
 		rendererJob = CreateRendererJob();
 		window = new HiddenWindow(OnHotkey, ExecuteCommand);
@@ -386,7 +388,10 @@ internal sealed partial class WallpaperContext : ApplicationContext
 		playbackModeOverlay.ModeRequested += QueueSetPlaybackMode;
 		progressPreview = new ProgressPreviewForm();
 		explorerThemeRuntime = new ExplorerThemeRuntime();
-		explorerThemeRuntime.StartAsync();
+		// A staged copy must not cycle the XAML modules in Explorer or
+		// take over the installed controller's sign-in registration.
+		if (verifyCapture) Log("Capture validation: skipped shell runtime and startup registration.");
+		else explorerThemeRuntime.StartAsync();
 		if (!Native.RegisterHotKey(window.Handle, 20813, 3u, 85u))
 		{
 			Log("Could not register Ctrl+Alt+U; Win32=" + Marshal.GetLastWin32Error());
@@ -529,7 +534,7 @@ internal sealed partial class WallpaperContext : ApplicationContext
 			MaintainWallpaper();
 		});
 		Log("Started capture-first-v2. Shortcut=Ctrl+Alt+U");
-		ThreadPool.QueueUserWorkItem(delegate
+		if (!verifyCapture) ThreadPool.QueueUserWorkItem(delegate
 		{
 			Thread.Sleep(3000);
 			CheckForUpdates(userInitiated: false);
@@ -777,6 +782,7 @@ internal sealed partial class WallpaperContext : ApplicationContext
         }
 		if (embedded)
 		{
+			if (MaintainMinimizedSource(Environment.TickCount)) return;
 			sourceDesktopPinning?.EnsureAsync(qqWindow, qqWindowProcessId);
 			WatchMouseHook();
 			LogDiagnosticSummary();
@@ -785,19 +791,12 @@ internal sealed partial class WallpaperContext : ApplicationContext
             {
                 if (!interactionActive) RefreshInteractiveAreasIfDue();
             }
-			if (Native.IsIconic(qqWindow))
-			{
-				Log("QQ Music source was minimized; restoring it maximized behind the desktop.");
-				KeepSourceMaximizedBehindDesktop();
-			}
 			if (interactionActive && (DateTime.UtcNow - interactionStarted).TotalSeconds > 10.0)
 			{
 				Log("Interaction watchdog moved the QQ Music source offscreen.");
+				ResetPointerInteraction();
 				KeepSourceMaximizedBehindDesktop();
-				interactionActive = false;
-				progressSeekActive = false;
-				QueueHideProgressPreview();
-				interactionStarted = DateTime.MinValue;
+				return;
 			}
 			if (interactionActive)
 			{
@@ -1228,19 +1227,25 @@ internal sealed partial class WallpaperContext : ApplicationContext
 		sourceStateCaptured = false;
 	}
 
+	private const long placementBits = 0x20000000L | 0x01000000L; // WS_MINIMIZE and WS_MAXIMIZE
+
 	private void RestoreSourceState(bool showQQ)
 	{
 		if (!IsCurrentSourceWindow()) return;
         bool restoreHidden = !showQQ && selectedPlayer == WallpaperPlayer.NetEase && (originalStyle & WsVisible) == 0;
 		Native.SetParent(qqWindow, originalParent);
-		Native.SetWindowLongPtr(qqWindow, -16, new IntPtr(originalStyle));
+		// WINDOWPLACEMENT owns minimize/maximize. Never replay a minimized
+		// rectangle as a normal position when the user opens the player.
+		Native.SetWindowLongPtr(qqWindow, -16, new IntPtr(originalStyle & ~placementBits));
 		Native.SetWindowLongPtr(qqWindow, -20, new IntPtr(originalExStyle));
 		var placement = originalPlacement;
         const uint hideWithoutActivation = 0x0080 | SwpNoActivate | 0x0004;
 		if (restoreHidden) placement.showCmd = 0;
+		bool wasMinimized = (originalStyle & 0x20000000L) != 0;
+		if (showQQ && wasMinimized) placement.showCmd = SwShowNoActivate;
 		Native.SetWindowPos(qqWindow, IntPtr.Zero, originalRect.Left, originalRect.Top,
 			originalRect.Right - originalRect.Left, originalRect.Bottom - originalRect.Top,
-            SwpFrameChanged | (restoreHidden ? hideWithoutActivation : SwpShowWindow));
+            SwpFrameChanged | (wasMinimized ? 0x0003u : 0u) | (restoreHidden ? hideWithoutActivation : SwpShowWindow));
 		Native.SetWindowPlacement(qqWindow, ref placement);
 		if (showQQ)
 		{
@@ -1251,6 +1256,7 @@ internal sealed partial class WallpaperContext : ApplicationContext
 
 	private void StopRenderer()
 	{
+		minimizePending = false;
         EndRendererHandshake();
 		Interlocked.Increment(ref playbackEpoch);
         playbackHotkeys?.Clear();
@@ -1435,7 +1441,8 @@ internal sealed partial class WallpaperContext : ApplicationContext
 	{
 		uint pointerMessage = (uint)wParam.ToInt64();
 		if (code >= 0) TrackPointerButtons(pointerMessage, lParam);
-		if (code < 0 || !enabled || suspended || !embedded || !IsCurrentSourceWindow())
+		if (code < 0 || !enabled || suspended || !embedded || !IsCurrentSourceWindow() ||
+			minimizePending || Native.IsIconic(qqWindow))
 		{
 			return CallNextMouseHook(code, wParam, lParam);
 		}
@@ -2408,6 +2415,7 @@ internal sealed partial class WallpaperContext : ApplicationContext
 
 	private void DismissTransientQQUi()
 	{
+		if (minimizePending || Native.IsIconic(qqWindow)) return;
 		CancelPendingQQPopupPresentation();
 		HideNativeCommentWindow();
 		string[] toggleDescriptions = activeTransientToggleDescriptions;
@@ -2634,6 +2642,7 @@ internal sealed partial class WallpaperContext : ApplicationContext
 
 	private void RefreshInteractiveAreasIfDue()
 	{
+		if (minimizePending || Native.IsIconic(qqWindow)) return;
         if (selectedPlayer != WallpaperPlayer.QQMusic) return;
 		if (!DesktopInputPolicy.ShouldRefreshAccessibility(
 			Accessories.Surfaces.Length > 0)) return;
@@ -2651,7 +2660,7 @@ internal sealed partial class WallpaperContext : ApplicationContext
 		{
 			try
 			{
-				if (!Native.GetWindowRect(source, out var scanStart)) return;
+				if (Native.IsIconic(source) || !Native.GetWindowRect(source, out var scanStart)) return;
 				Interlocked.Increment(ref accessibilityCaptureCount);
 				AccessibleTreeSnapshot snapshot =
 					QQMusicAccessibility.CaptureSnapshot(source);
@@ -2660,7 +2669,7 @@ internal sealed partial class WallpaperContext : ApplicationContext
 				{
 					if (Native.GetWindowRect(source, out var sourceRect))
 					{
-						if (scanClick != Interlocked.Read(ref desktopClickSequence) || scanStart.Left != sourceRect.Left || scanStart.Top != sourceRect.Top ||
+						if (Native.IsIconic(source) || scanClick != Interlocked.Read(ref desktopClickSequence) || scanStart.Left != sourceRect.Left || scanStart.Top != sourceRect.Top ||
 							scanStart.Right != sourceRect.Right || scanStart.Bottom != sourceRect.Bottom)
 						{
 							nextAccessibilityRefresh = DateTime.MinValue;
@@ -3250,12 +3259,45 @@ internal sealed partial class WallpaperContext : ApplicationContext
 		return progmanWindow;
 	}
 
-	private bool KeepSourceMaximizedBehindDesktop()
+	// A minimized QQ window may still be handling WM_MOVE at the minimized
+	// coordinates. Do not send it style, placement or input messages on that tick.
+	private bool MaintainMinimizedSource(int now)
+	{
+		if (!Native.IsIconic(qqWindow))
+		{
+			minimizePending = false;
+			return false;
+		}
+		if (!minimizePending)
+		{
+			minimizePending = true;
+			minimizeRetryAt = unchecked(now + 500);
+			Interlocked.Increment(ref desktopClickSequence);
+			ResetPointerInteraction();
+			ClearPlayerControls();
+			nextAccessibilityRefresh = DateTime.MinValue;
+			Log("Source minimized; deferring recovery until window messages settle.");
+			return true;
+		}
+		if (unchecked(now - minimizeRetryAt) < 0) return true;
+		minimizeRetryAt = unchecked(now + 3000);
+		if (Native.SendMessageTimeout(qqWindow, 0, IntPtr.Zero, IntPtr.Zero, 0x23, 50, out _) != IntPtr.Zero &&
+			IsCurrentSourceWindow() && Native.IsIconic(qqWindow) && ParkSource(true))
+		{
+			minimizePending = false;
+			Log("Source recovered after minimize: " + selectedPlayer + ".");
+		}
+		return true;
+	}
+
+	private bool KeepSourceMaximizedBehindDesktop() => ParkSource(false);
+
+	private bool ParkSource(bool recovering)
 	{
 		if (IsCurrentSourceWindow())
 		{
 			Rectangle bounds = Screen.FromHandle(qqWindow).WorkingArea;
-			long wallpaperStyle = (originalStyle | WsVisible) & ~(WsCaption | WsThickFrame | WsSysMenu |
+			long wallpaperStyle = (originalStyle | WsVisible) & ~(placementBits | WsCaption | WsThickFrame | WsSysMenu |
 				WsMinimizeBox | WsMaximizeBox);
 			// Keep the source eligible for DWM/WGC redirection while it is parked
 			// offscreen.  Re-applying QQ Music's WS_EX_NOREDIRECTIONBITMAP (or
@@ -3270,16 +3312,32 @@ internal sealed partial class WallpaperContext : ApplicationContext
 			long previousExStyle = Native.GetWindowLongPtr(qqWindow, GwlExStyle).ToInt64();
 			bool sourceRecovered = sourcePresented || Native.IsIconic(qqWindow) ||
 				!Native.IsWindowVisible(qqWindow);
-			Native.SetWindowLongPtr(qqWindow, GwlStyle, new IntPtr(wallpaperStyle));
-			Native.SetWindowLongPtr(qqWindow, GwlExStyle, new IntPtr(wallpaperExStyle));
-			// SW_SHOWNOACTIVATE keeps WGC alive without returning the user to QQ Music.
-			Native.ShowWindow(qqWindow, SwShowNoActivate);
+			int left = bounds.Left - bounds.Width - 256;
+			bool parked = capturedBounds && previousRect.Left == left && previousRect.Top == bounds.Top &&
+				previousRect.Right == left + bounds.Width && previousRect.Bottom == bounds.Bottom;
+			if (!sourceRecovered && parked && previousStyle == wallpaperStyle && previousExStyle == wallpaperExStyle)
+				return true;
+
+			if (!recovering && (Native.IsIconic(qqWindow) || (previousStyle & 0x20000000L) != 0)) return false;
+			if (recovering || (previousStyle & placementBits) != 0)
+			{
+				Native.ShowWindow(qqWindow, SwShowNoActivate);
+				if (Native.IsIconic(qqWindow)) return false;
+				previousStyle = Native.GetWindowLongPtr(qqWindow, GwlStyle).ToInt64();
+				previousExStyle = Native.GetWindowLongPtr(qqWindow, GwlExStyle).ToInt64();
+			}
+			if (previousStyle != wallpaperStyle)
+				Native.SetWindowLongPtr(qqWindow, GwlStyle, new IntPtr(wallpaperStyle));
+			if (previousExStyle != wallpaperExStyle)
+				Native.SetWindowLongPtr(qqWindow, GwlExStyle, new IntPtr(wallpaperExStyle));
+			if (!Native.IsWindowVisible(qqWindow))
+				Native.ShowWindow(qqWindow, SwShowNoActivate);
 			// Keep the full-size source outside the visible monitor. WGC continues to
 			// capture a visible, non-minimized window, while Explorer owns every real
 			// desktop pixel and its icon layer can no longer be covered by the source.
 			// Preserve the native popup ownership chain during this z-order move;
 			// otherwise routine parking can demote a visible owned popup as well.
-			bool positioned = Native.SetWindowPos(qqWindow, new IntPtr(1), bounds.Left - bounds.Width - 256, bounds.Top,
+			bool positioned = Native.SetWindowPos(qqWindow, new IntPtr(1), left, bounds.Top,
 				bounds.Width, bounds.Height,
 				SwpFrameChanged | SwpShowWindow | SwpNoActivate | SwpNoOwnerZOrder);
 			bool capturedNewBounds = Native.GetWindowRect(qqWindow, out var rect);

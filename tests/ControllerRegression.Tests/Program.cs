@@ -41,6 +41,10 @@ internal static class Program
         filter = args.Length > 0 ? args[0] : null;
         typeof(AppPaths).GetField("LogPath", BindingFlags.Static | BindingFlags.Public)
             .SetValue(null, Path.Combine(AppDomain.CurrentDomain.BaseDirectory, "controller-regression.log"));
+        Run("Parking audit normal", () => AuditStableParking(0));
+        Run("Parking audit minimized", () => AuditStableParking(0x20000000L));
+        Run("Parking audit maximized", () => AuditStableParking(0x01000000L));
+        Run("Parking audit restore once", AuditMinimizeRecovery);
         NetEaseRegression.Register(Run);
         Run("NetEase stationary drag rechecks the native rail before its single click", NetEaseStationaryDrag);
         Run("NetEase passive restore preserves the tray window after capture", HiddenCaptureRestoresTray);
@@ -251,6 +255,9 @@ internal static class Program
         Assert(!Native.IsIconic(source.Handle), "WGC must receive a restored QQ window before startup.");
         Invoke(controller, "RestoreSourceState", false);
         Assert(Native.IsIconic(source.Handle), "Switching away lost the player's minimized state.");
+        Assert((bool)Invoke(controller, "PrepareCaptureSource", source.Handle, null), "Second capture failed");
+        Invoke(controller, "RestoreSourceState", true);
+        Assert(!Native.IsIconic(source.Handle) && source.Bounds.Left > -31000, "Explicit restore replayed minimized coordinates");
     }
 
     private static void HiddenCaptureRestoresTray()
@@ -472,6 +479,41 @@ internal static class Program
             Application.DoEvents();
             Assert(!sent && source.Clicks.Count == 0, "A missing launcher must not use a fallback click.");
         }
+    }
+
+    private static void AuditStableParking(long state)
+    {
+        using var source = new TestSourceWindow();
+        var controller = CreateController(source);
+        SetField(controller, "originalStyle", (long)GetField(controller, "originalStyle") | state);
+        Assert((bool)Invoke(controller, "KeepSourceMaximizedBehindDesktop"), "initial park");
+        source.Styles = source.Positions = source.Sizes = 0;
+        for (int i = 0; i < 10; i++)
+            Assert((bool)Invoke(controller, "KeepSourceMaximizedBehindDesktop"), "repeat park");
+        Console.WriteLine($"state={state:X} styles={source.Styles} positions={source.Positions} sizes={source.Sizes}");
+        Assert(source.Styles == 0 && source.Positions == 0 && source.Sizes == 0, "Repeated writes at rest");
+    }
+
+    private static void AuditMinimizeRecovery()
+    {
+        using var source = new TestSourceWindow();
+        var controller = CreateController(source);
+        Assert((bool)Invoke(controller, "KeepSourceMaximizedBehindDesktop"), "initial park");
+        Native.ShowWindow(source.Handle, 7);
+        Assert(Native.IsIconic(source.Handle), "Expected minimized source");
+        source.Styles = source.Positions = source.Sizes = 0;
+        SetField(controller, "interactionActive", true);
+        Assert((bool)Invoke(controller, "MaintainMinimizedSource", 100), "minimize tick fell through");
+        Assert(!(bool)GetField(controller, "interactionActive"), "stale interaction retained");
+        Invoke(controller, "RefreshInteractiveAreasIfDue");
+        Assert((bool)Invoke(controller, "MaintainMinimizedSource", 300) && Native.IsIconic(source.Handle)
+            && source.Styles == 0 && source.Positions == 0 && source.Sizes == 0 &&
+            (int)GetField(controller, "accessibilityRefreshRunning") == 0, "Touched a minimizing source");
+        Assert((bool)Invoke(controller, "MaintainMinimizedSource", 850), "failed to handle minimized source");
+        Assert(!Native.IsIconic(source.Handle) && Native.IsWindowVisible(source.Handle), "still minimized");
+        source.Styles = source.Positions = source.Sizes = 0;
+        Assert((bool)Invoke(controller, "KeepSourceMaximizedBehindDesktop"), "repeat park");
+        Assert(source.Styles == 0 && source.Positions == 0, "Repeated writes after restore");
     }
 
     private static void RepeatedParkingPreservesRefreshDeadline()
@@ -1106,8 +1148,12 @@ internal static class Program
             }
         }
 
+        internal int Styles, Positions, Sizes;
         protected override void WndProc(ref Message message)
         {
+            if (message.Msg == 0x7d) Styles++;
+            if (message.Msg == 0x47) Positions++;
+            if (message.Msg == 5) Sizes++;
             if (message.Msg == 0x200) { PointerMoves++; message.Result = IntPtr.Zero; return; }
             if (message.Msg == 0x202) ButtonUps++;
             if (message.Msg == 0x203) { DoubleClicks++; message.Result = IntPtr.Zero; return; }

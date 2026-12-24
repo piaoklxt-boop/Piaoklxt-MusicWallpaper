@@ -52,7 +52,8 @@ internal static class Program
 		Application.SetCompatibleTextRenderingDefault(defaultValue: false);
 		try
 		{
-			var controller = new WallpaperContext(Array.IndexOf(args, "--start-suspended") >= 0);
+			var controller = new WallpaperContext(Array.IndexOf(args, "--start-suspended") >= 0,
+				Array.IndexOf(args, "--verify-capture") >= 0);
             if (Array.IndexOf(args, "--panel") >= 0 || command != ShowPanel) controller.ExecuteCommand(command);
             Application.Run(controller);
 		}
