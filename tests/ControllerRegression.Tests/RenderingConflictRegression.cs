@@ -16,6 +16,7 @@ internal static class RenderingConflictRegression
 {
     internal static void Register(Action<string,Action> run)
     {
+        run("readability Windows accent and text variants use distinct slots", AccentText);
         run("render conflict slow theme receivers cannot block settings or animation dispatch", SlowNotification);
         run("render conflict taskbar page owns the wallpaper bottom extension", TaskbarGrouping);
         run("render conflict notifications coalesce while a receiver is slow", Coalescing);
@@ -121,6 +122,36 @@ internal static class RenderingConflictRegression
             Assert(!(bool)typeof(ThemeContext).GetMethod("UpdateColor",BindingFlags.Instance|BindingFlags.NonPublic).Invoke(context,new object[]{true}),"Theme registry failure was reported as success");
         }
     }
+    private static double Luminance(byte[] palette, int slot)
+    {
+        double Linear(double v) => v <= .04045 ? v / 12.92 : Math.Pow((v + .055) / 1.055, 2.4);
+        return .2126 * Linear(palette[slot*4]/255d) + .7152 * Linear(palette[slot*4+1]/255d) +
+               .0722 * Linear(palette[slot*4+2]/255d);
+    }
+
+    private static void AccentText()
+    {
+        string root = @"Software\Piaoklxt-Regression-" + Guid.NewGuid().ToString("N");
+        Func<string, RegistryKey> open = path => Registry.CurrentUser.CreateSubKey(root + @"\" + path);
+        try
+        {
+            foreach (Color accent in new[] { Color.FromArgb(56,179,209), Color.White, Color.Black, Color.Yellow, Color.Blue, Color.Red })
+            {
+                ThemeRegistry.Apply(accent, true, false, false, open, () => {});
+                using var key = open(@"Software\Microsoft\Windows\CurrentVersion\Explorer\Accent");
+                var p = (byte[])key.GetValue("AccentPalette");
+                Console.WriteLine("INFO accent={0:X6} palette={1}", accent.ToArgb() & 0xffffff, BitConverter.ToString(p));
+                Assert(p.Length == 32 && p[12]==accent.R && p[13]==accent.G && p[14]==accent.B,
+                    "Windows Accent must hold the exact song color in slot 3");
+                Assert(1.05/(Luminance(p,4)+.05)>=4.5 && (Luminance(p,2)+.05)/.065>=4.5,
+                    "Text accent lacks contrast against white or #202020");
+                for (int i=1; i<=6; i++)
+                    Assert(Luminance(p,i-1) >= Luminance(p,i), "Reversed Windows accent shade");
+            }
+        }
+        finally { Registry.CurrentUser.DeleteSubKeyTree(root); }
+    }
+
     private static void RegistryChanges()
     {
         string root=@"Software\Piaoklxt-Regression-"+Guid.NewGuid().ToString("N");

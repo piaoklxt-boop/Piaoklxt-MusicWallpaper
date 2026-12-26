@@ -644,17 +644,43 @@ namespace QQMusicWallpaperThemeSync
 
         private static byte[] MakePalette(Color c)
         {
-            double[] factors = { 0.72, 0.52, 0.30, 0.12, 0.0, -0.15, -0.32, -0.48 };
+            // UISettings reads Light3..Light1, Accent, Dark1..Dark3 in that
+            // order. Keep the music color exact and adjust only its variants.
+            double light = TextShade(c, true), dark = TextShade(c, false);
+            double[] factors = {
+                light + (1-light)*.62, light + (1-light)*.32, light, 0,
+                dark, dark - (1+dark)*.2, dark - (1+dark)*.4, dark - (1+dark)*.56
+            };
             var bytes = new byte[32];
-            for (int i = 0; i < 8; i++)
+            for (int i = 0; i < factors.Length; i++)
             {
                 double f = factors[i];
                 bytes[i * 4] = Shade(c.R, f);
                 bytes[i * 4 + 1] = Shade(c.G, f);
                 bytes[i * 4 + 2] = Shade(c.B, f);
-                bytes[i * 4 + 3] = 0;
             }
             return bytes;
+        }
+
+        private static double TextShade(Color c, bool light)
+        {
+            // Pick the least change with 4.5:1 contrast on #202020 or white.
+            // Compare the rounded output, not the unquantized blend.
+            double Linear(byte channel)
+            {
+                double v = channel / 255d;
+                return v <= .04045 ? v / 12.92 : Math.Pow((v + .055) / 1.055, 2.4);
+            }
+            int lo = 38, hi = 255;
+            while (lo < hi)
+            {
+                int mid = (lo+hi)/2;
+                double f = (light ? mid : -mid) / 255d;
+                double y = .2126*Linear(Shade(c.R,f)) + .7152*Linear(Shade(c.G,f)) + .0722*Linear(Shade(c.B,f));
+                if (light ? y >= .245 : y <= .18) hi = mid;
+                else lo = mid+1;
+            }
+            return (light ? lo : -lo) / 255d;
         }
 
         private static byte Shade(byte channel, double factor)
