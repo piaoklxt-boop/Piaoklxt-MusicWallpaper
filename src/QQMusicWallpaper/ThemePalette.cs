@@ -57,7 +57,9 @@ internal static class ThemePaletteColors
         {
             double hue = palette == ThemePalette.Warm ? 325 + 90.0 * i / (count - 1) :
                 palette == ThemePalette.Cool ? 165 + 100.0 * i / (count - 1) : 360.0 * i / count;
-            colors[i] = Hsv(hue % 360, .96, .65 + .35 * Math.Sin(seconds * .85 + i * 2.1));
+            // Move distinct bright and shadowed patches through the field
+            // without relying on a heavy foreground wash for contrast.
+            colors[i] = Hsv(hue % 360, .96, .55 + .45 * Math.Sin(seconds * .34 + i * 2.1));
             // Different periods keep colored areas wandering and mixing without
             // rotating the hue of the entire surface in lockstep.
             xs[i] = .5 + .48 * Math.Sin(seconds * (.8 + i * .071) + i * 2.4);
@@ -70,7 +72,7 @@ internal static class ThemePaletteColors
             for (int i = 0; i < count; i++)
             {
                 double dx = x / (double)(width - 1) - xs[i], dy = y / (double)(height - 1) - ys[i];
-                double weight = Math.Exp(-42 * (dx * dx + dy * dy)) + .00005;
+                double weight = Math.Exp(-64 * (dx * dx + dy * dy)) + .00005;
                 sum += weight; r += colors[i].R * weight; g += colors[i].G * weight; b += colors[i].B * weight;
             }
             bitmap.SetPixel(x, y, Color.FromArgb((int)(r / sum), (int)(g / sum), (int)(b / sum)));

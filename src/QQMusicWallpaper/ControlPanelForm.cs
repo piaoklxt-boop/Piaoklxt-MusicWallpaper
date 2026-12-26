@@ -130,7 +130,7 @@ internal sealed class ControlPanelForm : Form
         Add(g, general);
         Add(g, Hint("默认覆盖浏览器、编辑器等普通应用主窗口，使用相同的单色、渐变或炫彩及浅色／深色效果。"));
         Add(g, SliderRow("颜色强度", generalTint, "%"));
-        Add(g, Hint("只改变屏幕显示，不改应用内容。桌面、菜单和工具提示不叠加；QQ 音乐、Office、资源管理器和任务栏由各自页面控制。"));
+        Add(g, Hint("自动限制文字上方的颜色浓度。桌面、菜单和工具提示保持原样。播放器、Office、资源管理器和任务栏分别设置。"));
         var o = officePage.Item2;
         Add(o, Hint("使用“主题配色”页选择的颜色；在这里决定应用与区域。"));
         Add(o, Section("启用应用"));
@@ -141,7 +141,7 @@ internal sealed class ControlPanelForm : Form
         Add(o, officeInterface); Add(o, officeContent);
         Add(o, Section("显示强度"));
         Add(o, SliderRow("颜色强度", officeTint, "%"));
-        Add(o, Hint("只改变显示，不改变文件、打印或导出颜色。区域无法识别时暂不渲染。"));
+        Add(o, Hint("自动限制文字上方的颜色浓度。文件、打印和导出的原色不变。"));
         var e = explorerPage.Item2;
         Add(e, explorerEnabled);
         Add(e, Section("亚克力区域"));
@@ -151,9 +151,10 @@ internal sealed class ControlPanelForm : Form
         Add(e, SliderRow("亚克力透明度", transparency, "%"));
         Add(e, SliderRow("亚克力底色亮度", gray, ""));
         Add(e, Section("地址栏与命令栏"));
-        header.Items.AddRange(new object[] { "主题色（不透明）", "深灰底色（不透明）", "跟随文件区亚克力" });
+        header.Items.AddRange(new object[] { "主题色（不透明）", "中性底色（不透明）", "跟随文件区亚克力" });
         Add(e, header);
         Add(e, SliderRow("顶部主题色强度", headerTint, "%"));
+        Add(e, Hint("顶部不透明底色会按系统明暗调整，避免文字和背景同色。"));
         Add(e, Section("文件夹大小"));
         Add(e, folderSizes);
         Add(e, Hint("后台计算本地磁盘文件夹，完成后自动填入大小列；结果缓存两分钟。大目录需等待；不跟随目录链接，无法完整读取时保持空白。"));

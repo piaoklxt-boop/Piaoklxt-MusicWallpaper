@@ -46,6 +46,7 @@ internal static class SurfaceMotionRegression
         try { CheckExplorer(root); CheckDisplayedEdges(root); return 0; }
         catch (Exception error) { Console.Error.WriteLine("Explorer fixture: "+error.Message); return 1; }
     }
+    internal static IntPtr Header(IntPtr root) => FindWindowEx(root,IntPtr.Zero,null,"MusicWallpaper moving header");
     internal static IntPtr Sidebar(IntPtr root) => FindWindowEx(root,IntPtr.Zero,null,"MusicWallpaper moving sidebar");
     private static Color ScreenColor(IntPtr root, IntPtr part)
     {
@@ -64,7 +65,7 @@ internal static class SurfaceMotionRegression
         var theme = new ThemePreferences { Palette=ThemePalette.Artwork, Tone=ThemeTone.Original };
         var options = new ExplorerAppearanceSettings { HeaderStyle=ExplorerHeaderStyle.ThemeColor, HeaderTint=85, SidebarAcrylic=true };
         manager.Configure(new SurfaceAppearanceState(theme,options,Color.Magenta,true)); manager.Tick(); Pump(120);
-        var header=FindWindowEx(root,IntPtr.Zero,null,"MusicWallpaper moving header");
+        var header=Header(root);
         var side=Sidebar(root);
         int samples=0;
         try
@@ -113,7 +114,7 @@ internal static class SurfaceMotionRegression
         var explorer = new ExplorerAppearanceSettings { HeaderStyle=ExplorerHeaderStyle.ThemeColor, HeaderTint=85, SidebarAcrylic=true };
         manager.Configure(new SurfaceAppearanceState(theme,explorer,Color.Teal,true)); manager.Tick();
         var motion = typeof(AppearanceSurfaces).GetMethod("OnMotion", BindingFlags.Instance | BindingFlags.NonPublic);
-        var header=FindWindowEx(root,IntPtr.Zero,null,"MusicWallpaper moving header");
+        var header=Header(root);
         var side=FindWindowEx(root,IntPtr.Zero,null,"MusicWallpaper moving sidebar");
         // Inspect the event-to-timer gap. Pumping first would miss a one-frame flash.
         foreach (uint edge in new uint[] { 0xA, 0xB })

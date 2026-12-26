@@ -33,6 +33,8 @@ internal static class BroadThemeRegression
     }
     internal static void Register(Action<string, Action> run)
     {
+        run("readability Explorer attached header and navigation protect glyph contrast", ExplorerReadability);
+        run("readability document, taskbar and general layers protect glyph contrast", LayerReadability);
         run("broad theme light and dark persist with independent application switches", Settings);
         run("broad theme reaches all surface kinds and clears stale animation", Surfaces);
         run("broad theme discovers ordinary external windows and rejects tool windows", Discovery);
@@ -66,6 +68,57 @@ internal static class BroadThemeRegression
         }
         finally {File.Delete(path);}
     }
+    [DllImport("user32")] private static extern bool GetLayeredWindowAttributes(IntPtr window, out uint key, out byte alpha, out uint flags);
+
+    private static void CheckContrast(IntPtr window, string name, int limit)
+    {
+        Assert(GetLayeredWindowAttributes(window, out _, out byte alpha, out uint flags) && (flags & 2)!=0, name+" missing layered alpha");
+        Console.WriteLine("INFO "+name+" alpha="+alpha);
+        Assert(alpha>0 && alpha<=limit, name+" washes out text, alpha="+alpha);
+    }
+
+    private static void ExplorerReadability()
+    {
+        using var owner = new Fixture();
+        using var tree = new TreeView();
+        owner.Controls.Add(tree); owner.Show(); Pump(10);
+        Assert(CreateWindowEx(0,"SysTreeView32","",0x50000000,0,40,100,150,owner.Handle,IntPtr.Zero,IntPtr.Zero,IntPtr.Zero)!=IntPtr.Zero,"Tree missing");
+        using var manager = new AppearanceSurfaces((h,s)=>h==owner.Handle ? SurfaceKind.Explorer : SurfaceKind.None);
+        foreach (var palette in new[]{ ThemePalette.Artwork, ThemePalette.Spectrum })
+        {
+            manager.Configure(new SurfaceAppearanceState(new ThemePreferences{Palette=palette},
+                new ExplorerAppearanceSettings{HeaderTint=93,Transparency=90},Color.White,true));
+            manager.Tick();
+            CheckContrast(SurfaceMotionRegression.Sidebar(owner.Handle),"sidebar",28);
+            CheckContrast(SurfaceMotionRegression.Header(owner.Handle),"header",28);
+        }
+    }
+
+    private static void LayerReadability()
+    {
+        using var owner = new Fixture();
+        owner.Show(); Pump(10);
+        using var region = new Region(new Rectangle(Point.Empty,owner.Size));
+        using var field = ThemePaletteColors.CreateField(ThemePalette.Warm,0);
+        foreach (var kind in new[]{SurfaceKind.Application,SurfaceKind.Word,SurfaceKind.Excel,SurfaceKind.PowerPoint,SurfaceKind.Taskbar,SurfaceKind.Explorer})
+        using (var layer = new TintSurface(owner.Handle,(uint)Process.GetCurrentProcess().Id,kind))
+        {
+            int max = kind == SurfaceKind.Taskbar || kind == SurfaceKind.Explorer ? 100 : 45;
+            layer.Present(owner.Bounds,region,max,null,Color.White);
+            CheckContrast(layer.Handle,kind+" solid",31);
+            double high = layer.Opacity;
+            layer.Present(owner.Bounds,region,9,null,Color.White);
+            if (kind == SurfaceKind.Explorer)
+                Assert(Math.Abs(high-27d/255)<.0001, "Explorer fallback must match the attached layer");
+            else
+                Assert(layer.Opacity>0 && layer.Opacity<high && layer.Opacity<.05, "Low strength ignored");
+            layer.Present(owner.Bounds,region,max,field,Color.White);
+            CheckContrast(layer.Handle,kind+" moving",39);
+            layer.Present(owner.Bounds,region,0,field,Color.White);
+            Assert(!layer.Visible,"Disabled layer remained visible");
+        }
+    }
+
     private static void Surfaces()
     {
         foreach(var kind in new[]{SurfaceKind.Explorer,SurfaceKind.Taskbar,SurfaceKind.Word,SurfaceKind.Excel,SurfaceKind.PowerPoint,SurfaceKind.Application})

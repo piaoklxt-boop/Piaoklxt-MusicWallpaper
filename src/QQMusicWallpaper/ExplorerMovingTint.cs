@@ -122,7 +122,7 @@ internal sealed class ExplorerMovingTint : IDisposable
                 CreateHandle(new CreateParams { Caption = title, Parent = root,
                     Style = 0x40000000, // WS_CHILD, initially hidden
                     ExStyle = 0x08080024 }); // NOACTIVATE | LAYERED | TRANSPARENT | NOPARENTNOTIFY
-                if (!SetLayeredWindowAttributes(Handle, 0, 107, 2))
+                if (!SetLayeredWindowAttributes(Handle, 0, SurfaceOpacity.ExplorerAlpha, 2))
                     throw new System.ComponentModel.Win32Exception(Marshal.GetLastWin32Error());
             }
             bool geometry = fresh || rect != bounds;

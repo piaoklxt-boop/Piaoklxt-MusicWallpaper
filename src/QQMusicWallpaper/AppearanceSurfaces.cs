@@ -184,8 +184,8 @@ internal sealed class AppearanceSurfaces : IDisposable
                 { surface.Hide(); continue; }
                 using (Region region = SurfaceWindows.ShellRegion(hwnd, bounds, kind, current.Explorer, attached))
                 {
-                    strength = kind == SurfaceKind.Taskbar ? 100 - current.Explorer.TaskbarTransparency : 42;
-                    surface.Present(bounds, region, Math.Min(45, strength), flowing ? field : null, accent);
+                    strength = kind == SurfaceKind.Taskbar ? 100 - current.Explorer.TaskbarTransparency : 100;
+                    surface.Present(bounds, region, strength, flowing ? field : null, accent);
                 }
             }
         }
@@ -506,6 +506,27 @@ internal sealed class OfficeContentProbe
     }
 }
 
+// Foreground layers sit above glyphs. A full-window blend retains only
+// (1 - alpha) of each channel difference. Keep materials and player
+// compositing independent from this readability budget.
+internal static class SurfaceOpacity
+{
+    internal const byte ExplorerAlpha = 27;
+
+    internal static double Resolve(SurfaceKind kind, int strength, bool field)
+    {
+        if (strength <= 0) return 0;
+        if (kind == SurfaceKind.Explorer) return ExplorerAlpha / 255d;
+        if (kind == SurfaceKind.QQMusic) return Math.Min(45, strength) / 100d;
+        if (kind == SurfaceKind.Taskbar) return Math.Max(1d / 255, .12 * Math.Min(100, strength) / 100d);
+        double t = Math.Min(45, strength) / 45d;
+        // Flat washes reach 8% at the default setting. Preserve visible
+        // motion at 22, then leave the upper slider range for fine tuning.
+        if (!field) return .12 * (2 * t) / (1 + t);
+        return strength <= 22 ? .14 * strength / 22 : .14 + .01 * (Math.Min(45, strength) - 22) / 23;
+    }
+}
+
 internal sealed class TintSurface : Form
 {
     internal readonly IntPtr Target;
@@ -559,7 +580,7 @@ internal sealed class TintSurface : Form
         }
         bool repaint = bitmap != null || Field != bitmap || accent != color || Bounds != bounds;
         Field = bitmap; accent = color; BackColor = color.IsEmpty ? Color.Gray : color;
-        Opacity = Math.Max(1, Math.Min(45, strength)) / 100.0;
+        Opacity = SurfaceOpacity.Resolve(Kind, strength, bitmap != null);
         Bounds = bounds;
         if (!Visible) Show();
         // Place immediately above the owner, underneath any menus, dialogs or
