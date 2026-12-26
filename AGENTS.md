@@ -36,3 +36,12 @@ Preserve the capture-first architecture in [ADR 0001](docs/adr/0001-desktop-capt
 5. Audit changed documentation and artifacts for machine-specific paths, usernames, process identifiers, logs, and diagnostic captures. Match the accepted candidate, version, tag, release asset and installed hashes when completing a release.
 
 Before changing input routing, popup behavior, accessibility caching, hook recovery, progress feedback or release packaging, read the relevant failure and regression guard in [Agent lessons](docs/AGENT-LESSONS.md). User-facing changes belong in [CHANGELOG.md](CHANGELOG.md).
+
+## Rendering and exit checks
+
+| Rule | Enforcement |
+| --- | --- |
+| Keep the exact Windows accent separate from light and dark text variants. | ThemeRegistry.MakePalette and RenderingConflictRegression.AccentText read back the production registry writer in an isolated key. |
+| Keep Explorer material, glyph coverage and foreground alpha separate. Use the same alpha budget during movement and at rest. | CompositeHeaderTint, InitTextAlphaLuts, scripts/build-explorer-styler.ps1 and BroadThemeRegression.ExplorerReadability. |
+| Limit foreground tint while preserving visible movement on document and application windows. | SurfaceOpacity.Resolve, BroadThemeRegression.LayerReadability and VividThemeRegression.VisibleMotion. |
+| An invalidated snapshot may still be inside a native provider. Drain accessibility work only at process exit. | AccessibilityWork.Current.Shutdown, controller Main and ControllerRegression.Tests.Program.ShutdownReads. |
