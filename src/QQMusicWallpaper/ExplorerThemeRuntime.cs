@@ -99,7 +99,7 @@ internal sealed class ExplorerThemeRuntime : IDisposable
             // unload every extension or briefly overwrite preferences with defaults.
             if (!wasRunning) CopyTree(Path.Combine(runtimeDirectory, "Seed"), dataDirectory);
             EnsureModuleLibrary(FolderSizeLibrary);
-            EnsureModuleLibrary("windows-11-file-explorer-styler_1.7_piaoklxt13.dll");
+            EnsureModuleLibrary("windows-11-file-explorer-styler_1.7_piaoklxt14.dll");
             explorerChanged = WriteModuleConfiguration(active, appearance, false);
             taskbarChanged = WriteModuleConfiguration(taskbarActive, appearance, true);
             folderChanged = WriteFolderSizeConfiguration(folderActive, appearance);

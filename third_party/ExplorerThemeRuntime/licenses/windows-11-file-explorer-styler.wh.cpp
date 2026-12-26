@@ -2,7 +2,7 @@
 // @id              windows-11-file-explorer-styler
 // @name            Windows 11 File Explorer Styler
 // @description     Customize the File Explorer with themes contributed by others or create your own
-// @version         1.7-piaoklxt.13
+// @version         1.7-piaoklxt.14
 // @author          m417z
 // @github          https://github.com/m417z
 // @twitter         https://twitter.com/m417z
@@ -3250,13 +3250,30 @@ typedef enum MY_D2D1_GAUSSIANBLUR_OPTIMIZATION
 std::atomic<COLORREF> g_opaqueHeaderColor{RGB(32, 32, 32)};
 void PublishOpaqueHeaderColor(winrt::Windows::UI::Color color);
 
-winrt::Windows::UI::Color CompositeHeaderTint(winrt::Windows::UI::Color tint) {
-    // Flatten the original accent over the inactive dark material once, rather
-    // than inserting black backing panels between existing header controls.
-    const auto channel = [alpha = tint.A](uint8_t c) {
-        return static_cast<uint8_t>((c * alpha + 32 * (255 - alpha) + 127) / 255);
+// Limit the material, not the foreground. Leave room for the moving tint
+// and for Explorer's partly translucent primary labels.
+winrt::Windows::UI::Color CompositeHeaderTint(winrt::Windows::UI::Color tint,
+                                              bool light = false) {
+    const int base = light ? 245 : 32;
+    auto mix = [base](int channel, int alpha) -> uint8_t {
+        return (channel * alpha + base * (255-alpha) + 127) / 255;
     };
-    return {255, channel(tint.R), channel(tint.G), channel(tint.B)};
+    auto linear = [](int c) {
+        double v = c / 255.0;
+        return v <= .04045 ? v / 12.92 : std::pow((v + .055) / 1.055, 2.4);
+    };
+    auto blend = [&](int a) -> winrt::Windows::UI::Color {
+        return {255, mix(tint.R,a), mix(tint.G,a), mix(tint.B,a)};
+    };
+    int lo = 0, hi = tint.A;
+    while (lo < hi) {
+        int mid = (lo + hi + 1) / 2;
+        auto c = blend(mid);
+        double y = .2126*linear(c.R) + .7152*linear(c.G) + .0722*linear(c.B);
+        if (light ? y >= .42 : y <= .105) lo = mid;
+        else hi = mid - 1;
+    }
+    return blend(lo);
 }
 
 class XamlBlurBrush : public Media::XamlCompositionBrushBaseT<XamlBlurBrush>
@@ -3289,6 +3306,8 @@ private:
 
     muc::Compositor m_compositor;
     bool m_opaqueBase;
+    winrt::event_token m_themeChanged{};
+    muc::CompositionBrush CreateHeaderBrush();
     float m_blurAmount;
     winrt::Windows::UI::Color m_tint;
     std::optional<uint8_t> m_tintOpacity;
@@ -4139,6 +4158,14 @@ XamlBlurBrush::XamlBlurBrush(UIElement element,
     m_fallbackThemeResourceKey(std::move(fallbackThemeResourceKey))
 {
     auto fe = element.try_as<FrameworkElement>();
+    if (m_opaqueBase && fe) {
+        m_weakProxyElement = winrt::make_weak(fe);
+        m_themeChanged = fe.ActualThemeChanged([weakThis = get_weak()](auto&&, auto&&) noexcept {
+            try {
+                if (auto self = weakThis.get()) self->RefreshBrush();
+            } catch (...) { Wh_Log(L"Cannot refresh Explorer header theme"); }
+        });
+    }
 
     auto createProxy = [&](winrt::hstring const& themeResourceKey)
         -> Media::SolidColorBrush
@@ -4408,6 +4435,7 @@ XamlBlurBrush::~XamlBlurBrush()
     {
         try
         {
+            if (m_themeChanged.value) element.ActualThemeChanged(m_themeChanged);
             if (!m_proxyKey.empty())
             {
                 element.Resources().Remove(winrt::box_value(m_proxyKey));
@@ -4438,13 +4466,17 @@ void XamlBlurBrush::OnConnected()
     }
 }
 
+muc::CompositionBrush XamlBlurBrush::CreateHeaderBrush()
+{
+    auto element = m_weakProxyElement.get();
+    auto color = CompositeHeaderTint(m_tint, element && element.ActualTheme() == mux::ElementTheme::Light);
+    PublishOpaqueHeaderColor(color);
+    return m_compositor.CreateColorBrush(color);
+}
+
 muc::CompositionBrush XamlBlurBrush::CreateFallbackBrush()
 {
-    if (m_opaqueBase) {
-        auto color = CompositeHeaderTint(m_tint);
-        PublishOpaqueHeaderColor(color);
-        return m_compositor.CreateColorBrush(color);
-    }
+    if (m_opaqueBase) return CreateHeaderBrush();
     return m_compositor.CreateColorBrush(m_fallbackColor.value_or(m_tint));
 }
 
@@ -4452,11 +4484,7 @@ muc::CompositionBrush XamlBlurBrush::CreateEffectBrush()
 {
     // Theme-resource proxy notifications still refresh m_tint. This mode has
     // no backdrop sampling, blur, transparency, or focus-dependent fallback.
-    if (m_opaqueBase) {
-        auto color = CompositeHeaderTint(m_tint);
-        PublishOpaqueHeaderColor(color);
-        return m_compositor.CreateColorBrush(color);
-    }
+    if (m_opaqueBase) return CreateHeaderBrush();
     auto backdropBrush = m_compositor.CreateBackdropBrush();
 
     // Rec. 709 luma coefficients, used for saturation and luminosity.
@@ -10588,9 +10616,9 @@ void InitTextAlphaLuts() {
         float gamma = 1.2f + 0.3f * a;
         g_lightTextAlphaLut[i] = (BYTE)(powf(a, 1.0f / gamma) * 255.0f + 0.5f);
 
-        // Dark text is heavy with boosted edges. The max opacity matches the
-        // WinUI TextFillColorPrimary light theme color (#E4000000).
-        g_darkTextAlphaLut[i] = (BYTE)(i * 0xE4 / 255);
+        // The DC already supplies the intended text color. Keep coverage,
+        // including the solid core, instead of fading dark glyphs a second time.
+        g_darkTextAlphaLut[i] = static_cast<BYTE>(i);
     }
 }
 
@@ -10777,9 +10805,9 @@ BOOL ExtTextOutWithAlpha(HDC hdc,
 
             BYTE luma = (px.rgbBlue + (px.rgbGreen << 1) + px.rgbRed) >> 2;
             BYTE alpha = alphaLut[luma];
-            px.rgbBlue = (textBlue * alpha) >> 8;
-            px.rgbGreen = (textGreen * alpha) >> 8;
-            px.rgbRed = (textRed * alpha) >> 8;
+            px.rgbBlue = (textBlue * alpha + 127) / 255;
+            px.rgbGreen = (textGreen * alpha + 127) / 255;
+            px.rgbRed = (textRed * alpha + 127) / 255;
             px.rgbReserved = alpha;
         }
     }

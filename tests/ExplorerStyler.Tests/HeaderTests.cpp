@@ -219,6 +219,16 @@ bool TestCompositorDragState() {
 }
 
 int main() {
+    InitTextAlphaLuts();
+    auto bright = CompositeHeaderTint({237, 255, 246, 204});
+    printf("Solid glyph coverage dark=%d light=%d; bright accent on dark header=%d,%d,%d\n",
+           g_darkTextAlphaLut[255], g_lightTextAlphaLut[255], bright.R, bright.G, bright.B);
+    if (g_darkTextAlphaLut[255] != 255 || g_lightTextAlphaLut[255] != 255 ||
+        g_darkTextAlphaLut[0] != 0 || g_darkTextAlphaLut[127] != 127 ||
+        bright.G > 110 || bright.R <= bright.B) return 11;
+    auto dark = CompositeHeaderTint({237, 0, 0, 0}, true);
+    auto light = CompositeHeaderTint({0, 0, 0, 0}, true);
+    if (dark.R < 170 || dark.R >= light.R || light.R != 245) return 12;
     if (!TestDragBackdrop()) return 9;
     if (!TestCompositorDragState()) return 10;
     if (!TestCallbackDrain()) return 8;
@@ -231,9 +241,9 @@ int main() {
     auto existing = parse(L"<WindhawkBlur TintColor=\"#FFFFFF\" TintOpacity=\"0.38\"/>");
     if (existing.opaqueBase) return 2;
     auto neutral = CompositeHeaderTint({0, 255, 0, 0});
-    auto full = CompositeHeaderTint({255, 30, 140, 200});
+    auto full = CompositeHeaderTint({255, 30, 70, 120});
     if (neutral.A != 255 || neutral.R != 32 || neutral.G != 32 || neutral.B != 32) return 3;
-    if (full.A != 255 || full.R != 30 || full.G != 140 || full.B != 200) return 4;
+    if (full.A != 255 || full.R != 30 || full.G != 70 || full.B != 120) return 4;
     auto first = CompositeHeaderTint({*header.tintOpacity, 225, 151, 119});
     auto second = CompositeHeaderTint({*header.tintOpacity, 119, 151, 225});
     if (first.A != 255 || first.R != 105 || first.G != 77 || first.B != 65) return 5;
