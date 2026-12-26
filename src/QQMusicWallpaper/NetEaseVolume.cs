@@ -88,7 +88,7 @@ internal sealed partial class WallpaperContext
                 return next;
             };
 
-        ThreadPool.QueueUserWorkItem(_ =>
+        AccessibilityWork.Current.Queue(_ =>
         {
             Func<bool> current = () => epoch == Interlocked.CompareExchange(ref volumeEpoch, 0, 0) && NetEaseCurrent(page);
             bool delivered = false;

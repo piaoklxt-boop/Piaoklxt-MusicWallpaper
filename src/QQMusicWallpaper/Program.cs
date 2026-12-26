@@ -63,6 +63,8 @@ internal static class Program
 		}
 		finally
 		{
+			if (!AccessibilityWork.Current.Shutdown(2500))
+				RuntimeLog.Write("Accessibility workers did not finish within the exit deadline.");
 			OperationLog.Stop();
 			instanceMutex.ReleaseMutex();
 			instanceMutex.Dispose();

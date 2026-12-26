@@ -35,7 +35,7 @@ internal sealed class ThemeSamples : IDisposable
             {
                 busy = true; slowReported = false; requested = DateTime.UtcNow;
                 int epoch = generation;
-                ThreadPool.QueueUserWorkItem(_ => Capture(epoch));
+                AccessibilityWork.Current.Queue(_ => Capture(epoch));
             }
             else if (busy && !slowReported && DateTime.UtcNow - requested > TimeSpan.FromSeconds(3))
             { slowReported = true; RuntimeLog.Write("Theme property read delayed; retaining last color without blocking settings."); }

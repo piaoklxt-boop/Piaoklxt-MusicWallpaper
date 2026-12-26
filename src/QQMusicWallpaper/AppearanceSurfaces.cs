@@ -447,7 +447,7 @@ internal sealed class OfficeContentProbe
         bool refresh = !valid || DateTime.UtcNow - result.Captured > TimeSpan.FromMilliseconds(300);
         if (refresh && Interlocked.CompareExchange(ref busy, 1, 0) == 0)
         {
-            ThreadPool.QueueUserWorkItem(unused =>
+            AccessibilityWork.Current.Queue(unused =>
             {
                 try
                 {

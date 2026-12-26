@@ -181,7 +181,7 @@ internal sealed partial class WallpaperContext
         if (message == WmLButtonDown && accessories != null && accessories.Surfaces.Length != 0)
         {
             var coordinator = accessories;
-            ThreadPool.QueueUserWorkItem(_ => coordinator.DismissNetEaseMenus(page.Window));
+            AccessibilityWork.Current.Queue(_ => coordinator.DismissNetEaseMenus(page.Window));
             return page.Project(NetEaseControl.More, work).Contains(point);
         }
         var style = page.Project(NetEaseControl.StylePanel, work);
@@ -239,7 +239,7 @@ internal sealed partial class WallpaperContext
         {
             long click = Interlocked.Read(ref desktopClickSequence);
             int generation = playerGeneration;
-            ThreadPool.QueueUserWorkItem(_ =>
+            AccessibilityWork.Current.Queue(_ =>
             {
                 try { NetEaseAccessibility.PlayFromLyricTime(page, point, work, () => generation == playerGeneration &&
                     click == Interlocked.Read(ref desktopClickSequence) && NetEaseCurrent(page)); }
@@ -307,7 +307,7 @@ internal sealed partial class WallpaperContext
             nativeNavigationDeadline = DateTime.UtcNow.AddSeconds(5);
             DisableWallpaper(showQQ: true);
             // Let the original window own the ordinary page, including its keyboard focus.
-            ThreadPool.QueueUserWorkItem(_ =>
+            AccessibilityWork.Current.Queue(_ =>
             {
                 try
                 {
@@ -355,7 +355,7 @@ internal sealed partial class WallpaperContext
         long click = Interlocked.Read(ref desktopClickSequence);
         int generation = playerGeneration;
         bool playRow = panel == NetEaseControl.QueuePanel && IsQueueDoubleClick(page.Window, choice.Id, click, point);
-        ThreadPool.QueueUserWorkItem(_ =>
+        AccessibilityWork.Current.Queue(_ =>
         {
             try { NetEaseAccessibility.SelectChoice(page.Window, panel, choice.Id, point, work, () =>
                 generation == playerGeneration && click == Interlocked.Read(ref desktopClickSequence) && NetEaseCurrent(page), playRow); }
@@ -368,7 +368,7 @@ internal sealed partial class WallpaperContext
     {
         int generation = playerGeneration;
         long click = Interlocked.Read(ref desktopClickSequence);
-        ThreadPool.QueueUserWorkItem(_ =>
+        AccessibilityWork.Current.Queue(_ =>
         {
             try
             {
@@ -384,7 +384,7 @@ internal sealed partial class WallpaperContext
     {
         int generation = playerGeneration;
         long sequence = Interlocked.Read(ref desktopClickSequence);
-        ThreadPool.QueueUserWorkItem(_ =>
+        AccessibilityWork.Current.Queue(_ =>
         {
             try
             {
@@ -418,7 +418,7 @@ internal sealed partial class WallpaperContext
         if (!NetEaseCurrent(page)) return;
         int generation = playerGeneration;
         long sequence = Interlocked.Read(ref desktopClickSequence);
-        ThreadPool.QueueUserWorkItem(_ =>
+        AccessibilityWork.Current.Queue(_ =>
         {
             try
             {
@@ -435,7 +435,7 @@ internal sealed partial class WallpaperContext
         int generation = playerGeneration;
         long click = Interlocked.Read(ref desktopClickSequence);
         int ordered = control == NetEaseControl.Order ? Interlocked.Increment(ref orderRequest) : 0;
-        ThreadPool.QueueUserWorkItem(_ =>
+        AccessibilityWork.Current.Queue(_ =>
         {
             try
             {
@@ -479,7 +479,7 @@ internal sealed partial class WallpaperContext
         if (!NetEaseCurrent(page) || !NetEaseAccessibility.IsStandardOrder(requestedMode)) return;
         int generation = playerGeneration;
         int request = Interlocked.Increment(ref orderRequest);
-        ThreadPool.QueueUserWorkItem(_ =>
+        AccessibilityWork.Current.Queue(_ =>
         {
             Func<bool> current = () => generation == playerGeneration && request == Interlocked.CompareExchange(ref orderRequest, 0, 0) && NetEaseCurrent(page);
             try

@@ -55,7 +55,7 @@ internal sealed class DesktopIconCache : IDisposable
 		int requestedGeneration = Interlocked.CompareExchange(ref generation, 0, 0);
 		try
 		{
-			ThreadPool.QueueUserWorkItem(_ =>
+			AccessibilityWork.Current.Queue(_ =>
 			{
 				try
 				{

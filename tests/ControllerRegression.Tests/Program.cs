@@ -114,6 +114,8 @@ internal static class Program
         Run("desktop icon cache reads real ListView accessibility bounds", DesktopIconCacheReadsListView);
         Run("source ownership mismatch prevents parking and restoration", SourceIdentityMismatch);
         Run("wheel forwarding preserves screen coordinates and reports failure", WheelForwardingReportsFailure);
+        // Last: just as in the installed process, shutdown permanently seals the queue.
+        Run("shutdown waits for asynchronous accessibility reads and rejects late work", ShutdownReads);
         Console.WriteLine("Controller regressions: " + passed + " passed, " + failed + " failed.");
         if (passed + failed == 0) return 2;
         return failed == 0 ? 0 : 1;
@@ -354,6 +356,26 @@ internal static class Program
             Application.DoEvents();
             Assert(source.Wheels.Count == 1, "A failed wheel route still posted input.");
         }
+    }
+
+    private static void ShutdownReads()
+    {
+        using var started = new ManualResetEvent(false);
+        using var release = new ManualResetEvent(false);
+        using var late = new ManualResetEvent(false);
+        var probe = new LyricsPageProbe(_ => { started.Set(); release.WaitOne(3000); return true; });
+        probe.Check(new IntPtr(1));
+        if (!started.WaitOne(1500)) throw new Exception("Read did not start");
+        try
+        {
+            probe.Check(IntPtr.Zero);
+            if (AccessibilityWork.Current.Shutdown(40))
+                throw new Exception("Exit proceeded while the invalidated provider was inside its read");
+        }
+        finally { release.Set(); }
+        if (!AccessibilityWork.Current.Shutdown(2000)) throw new Exception("Read did not drain");
+        new LyricsPageProbe(_ => { late.Set(); return true; }).Check(new IntPtr(2));
+        if (late.WaitOne(120)) throw new Exception("Late provider started during shutdown");
     }
 
     private static void DesktopIconCacheRoutesKnownPoints()

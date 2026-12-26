@@ -185,7 +185,7 @@ internal sealed class NetEaseMonitor
         busy = true;
         long started = clock.ElapsedMilliseconds;
         next = started + 1450;
-        ThreadPool.QueueUserWorkItem(_ =>
+        AccessibilityWork.Current.Queue(_ =>
         {
             try
             {

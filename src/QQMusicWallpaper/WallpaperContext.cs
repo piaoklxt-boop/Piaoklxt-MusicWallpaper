@@ -1804,7 +1804,7 @@ internal sealed partial class WallpaperContext : ApplicationContext
 		long started = DateTime.UtcNow.Ticks;
 		IntPtr source = qqWindow;
 		Rectangle bounds = Rectangle.FromLTRB(rect.Left, rect.Top, rect.Right, rect.Bottom);
-		ThreadPool.QueueUserWorkItem(delegate
+		AccessibilityWork.Current.Queue(delegate
 		{
 			try
 			{
@@ -2061,7 +2061,7 @@ internal sealed partial class WallpaperContext : ApplicationContext
     private void QueueTextEditor(IntPtr source, AccessibleNodeSnapshot target, Rectangle work,
         Native.RECT sourceRect, long sequence)
     {
-        ThreadPool.QueueUserWorkItem(delegate
+        AccessibilityWork.Current.Queue(delegate
         {
             string value = "";
             bool available = QQMusicAccessibility.AccessTextValue(source, target, false, ref value);
@@ -2081,7 +2081,7 @@ internal sealed partial class WallpaperContext : ApplicationContext
                 anchor.Offset(work.Left - sourceRect.Left, work.Top - sourceRect.Top);
                 textEditor = new SemanticTextEditor(anchor, work, value, (entered, done) =>
                 {
-                    ThreadPool.QueueUserWorkItem(delegate
+                    AccessibilityWork.Current.Queue(delegate
                     {
                         bool success = false;
                         if (TextSourceCurrent(source, sourceRect))
@@ -2123,7 +2123,7 @@ internal sealed partial class WallpaperContext : ApplicationContext
 	{
 		AccessoryWindowCoordinator.PopupPresentationRequest request = BeginQQPopupPresentation(Interlocked.Read(ref desktopClickSequence));
 		ResetPointerInteraction();
-		ThreadPool.QueueUserWorkItem(delegate
+		AccessibilityWork.Current.Queue(delegate
 		{
 			if (!IsQQPopupPresentationCurrent(request)) return;
 			IntPtr comments = FindQQMusicCommentWindow();
@@ -2157,7 +2157,7 @@ internal sealed partial class WallpaperContext : ApplicationContext
 		long sequence = Interlocked.Read(ref desktopClickSequence);
 		IntPtr source = qqWindow;
 		ResetPointerInteraction();
-		ThreadPool.QueueUserWorkItem(delegate
+		AccessibilityWork.Current.Queue(delegate
 		{
 			if (!IsCommentActionCurrent(sequence, source)) return;
 			IntPtr playlist = FindQQMusicPopupWindow("播放队列", "Play queue");
@@ -2425,7 +2425,7 @@ internal sealed partial class WallpaperContext : ApplicationContext
 		activeTransientPopupPersistent = false;
 		if (toggleDescriptions.Length > 0)
 		{
-			ThreadPool.QueueUserWorkItem(delegate
+			AccessibilityWork.Current.Queue(delegate
 			{
 				bool toggled = TryInvokeTransientToggle(toggleDescriptions, toggleLauncher);
 				Log("Transient QQ control toggled closed; applied=" + toggled);
@@ -2582,7 +2582,7 @@ internal sealed partial class WallpaperContext : ApplicationContext
 		if (string.IsNullOrWhiteSpace(requestedMode)) return;
         if (selectedPlayer == WallpaperPlayer.NetEase) { QueueNetEaseOrder(requestedMode); return; }
         int generation = playerGeneration;
-		ThreadPool.QueueUserWorkItem(delegate
+		AccessibilityWork.Current.Queue(delegate
 		{
 			bool applied = false;
 			try
@@ -2656,7 +2656,7 @@ internal sealed partial class WallpaperContext : ApplicationContext
 		IntPtr source = qqWindow;
         long scanClick = Interlocked.Read(ref desktopClickSequence);
 		Rectangle visibleArea = Screen.PrimaryScreen.WorkingArea;
-		ThreadPool.QueueUserWorkItem(delegate
+		AccessibilityWork.Current.Queue(delegate
 		{
 			try
 			{
@@ -3030,7 +3030,7 @@ internal sealed partial class WallpaperContext : ApplicationContext
         long sequence = Interlocked.Read(ref desktopClickSequence);
         long ticks = playbackTotalSeconds <= 0 ? -1 : (long)Math.Round(
             (double)(target.X - timeline.Left) / Math.Max(1, timeline.Width - 1) * playbackTotalSeconds * TimeSpan.TicksPerSecond);
-        ThreadPool.QueueUserWorkItem(_ =>
+        AccessibilityWork.Current.Queue(_ =>
         {
             if (source != qqWindow || sequence != Interlocked.Read(ref desktopClickSequence) ||
                 !TextSourceCurrent(source, before)) return;
@@ -3179,7 +3179,7 @@ internal sealed partial class WallpaperContext : ApplicationContext
 	{
         int generation = playerGeneration;
         IntPtr source = qqWindow;
-		ThreadPool.QueueUserWorkItem(delegate
+		AccessibilityWork.Current.Queue(delegate
 		{
 			if (generation != playerGeneration || selectedPlayer != WallpaperPlayer.QQMusic || source != qqWindow) return;
 			if (ExecuteMediaButton(key)) nextAccessibilityRefresh = DateTime.MinValue;

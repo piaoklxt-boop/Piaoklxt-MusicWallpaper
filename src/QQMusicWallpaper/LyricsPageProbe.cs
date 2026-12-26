@@ -53,7 +53,7 @@ internal sealed class LyricsPageProbe
                 busy = true;
                 next = now + 1000;
                 int epoch = generation;
-                ThreadPool.QueueUserWorkItem(_ =>
+                AccessibilityWork.Current.Queue(_ =>
                 {
                     bool result = false;
                     try { result = read(window); }
