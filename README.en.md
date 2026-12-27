@@ -1,6 +1,6 @@
 # Piaoklxt-MusicWallpaper
 
-Local candidate v1.7.12 supports QQ Music and NetEase Cloud Music. Select the wallpaper player in the player tab or tray. Start NetEase in accessibility mode from the tray and open a song. The theme panel offers solid, gradient and multicolor modes. Solid and gradient can follow the selected wallpaper player or a fixed color source. NetEase supplies the lyrics-side color and the left-to-right gradient through the album artwork bound to the native lyrics view. If unavailable, the last confirmed pair is reused, or the original image is shown on first use.
+Local candidate v1.7.13 supports QQ Music and NetEase Cloud Music. Select the wallpaper player in the player tab or tray. Start NetEase in accessibility mode from the tray and open a song. The theme panel offers solid, gradient and multicolor modes. Solid and gradient can follow the selected wallpaper player or a fixed color source. NetEase supplies the lyrics-side color and the left-to-right gradient through the album artwork bound to the native lyrics view. If unavailable, the last confirmed pair is reused, or the original image is shown on first use.
 
 v1.4.0 adds automatic virtual-desktop pinning, Explorer folder sizes, native lyric colors and media commands, plus broader app themes and smoother window movement.
 
@@ -19,7 +19,7 @@ Turn the current QQ Music window into an interactive Windows desktop wallpaper. 
 - Live QQ Music rendering behind normal desktop icons, without keeping the QQ Music window in the foreground.
 - Working desktop playback, click-and-drag progress seeking, lyric-timestamp seeking, volume, playback-order and lyric-wheel controls.
 - The comment button opens QQ Music's separate native comment window; a blank desktop click dismisses it while the main player remains behind the desktop.
-- Automatic Windows accent, taskbar, supported app chrome and File Explorer color synchronization. Explorer and taskbar tint their backgrounds beneath native text and icons. Office and other apps use native caption and border colors only, one color per attribute. Custom chrome may ignore these colors. Document content stays untouched. Disabling returns unreadable color attributes to system defaults.
+- Automatic Windows accent, taskbar, supported app chrome and File Explorer color synchronization. Explorer and taskbar tint their backgrounds beneath native text and icons. The optional bottom extension uses a solid color without any player imagery. Office and other apps use native caption and border colors only, one color per attribute. Custom chrome may ignore these colors. Document content stays untouched. Disabling returns unreadable color attributes to system defaults.
 - A portable x64 package: extract, run, and let the app find or open QQ Music.
 - Automatic color restoration on wallpaper shutdown or application exit.
 

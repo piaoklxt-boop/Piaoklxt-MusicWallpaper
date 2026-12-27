@@ -87,7 +87,7 @@ internal static class AppearanceRuntimeRegression
         using (var f = new Fixture())
         {
             string explorer = File.ReadAllText(f.Explorer), taskbar = File.ReadAllText(f.Taskbar);
-            var next = f.Settings.Copy(); next.ExtendBottom = true; next.EdgeDepth = 55;
+            var next = f.Settings.Copy(); next.ExtendBottom = true;
             f.Runtime.ApplyCore(next, true);
             Assert(File.ReadAllText(f.Explorer) == explorer && File.ReadAllText(f.Taskbar) == taskbar,
                 "Renderer-only settings notified native XAML extensions.");

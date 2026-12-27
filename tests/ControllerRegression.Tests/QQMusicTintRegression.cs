@@ -22,6 +22,7 @@ internal static class QQMusicTintRegression
         run("light tone retains vivid channel contrast", LightContrast);
         run("QQ renderer clears its field after leaving lyrics", LyricsScope);
         run("QQ Music tint panel persists independent switch and bounded strength", Settings);
+        run("taskbar background sends only a stable color across player and renderer changes", EdgeBackground);
         run("QQ Music tint renderer channel coalesces and replays after replacement", Channel);
         run("QQ Music tint parked source stays hidden and master disable clears layers", ParkedSource);
         run("QQ Music tint shares exact animated fields with all applications", SharedFields);
@@ -132,12 +133,14 @@ internal static class QQMusicTintRegression
     }
     private sealed class Fixture : Form
     {
+        internal readonly List<int> Edges = new List<int>();
         internal readonly List<int> Colors = new List<int>();
         internal readonly List<byte[]> Frames = new List<byte[]>();
         internal Fixture() { Bounds = new Rectangle(-18000, -18000, 360, 240); StartPosition = FormStartPosition.Manual; }
         protected override bool ShowWithoutActivation { get { return true; } }
         protected override void WndProc(ref Message message)
         {
+            if ((uint)message.Msg == RendererTintChannel.EdgeMessage) { Edges.Add(message.WParam.ToInt32()); return; }
             if ((uint)message.Msg == RendererTintChannel.Message) { Colors.Add(unchecked((int)message.WParam.ToInt64())); return; }
             if (message.Msg == 0x4A)
             {
@@ -149,6 +152,37 @@ internal static class QQMusicTintRegression
             base.WndProc(ref message);
         }
     }
+    private static void EdgeBackground()
+    {
+        using var first = new Fixture();
+        using var next = new Fixture();
+        IntPtr target = first.Handle;
+        uint pid = (uint)Process.GetCurrentProcess().Id;
+        var channel = new RendererTintChannel(p => target);
+        channel.SetTarget(pid);
+        using var manager = new AppearanceSurfaces((h,s)=>SurfaceKind.None, channel);
+        var options = new ExplorerAppearanceSettings { ExtendBottom = true };
+        var theme = new ThemePreferences { Enabled = false };
+        manager.Configure(new SurfaceAppearanceState(theme, options, Color.Lime, true));
+        for (int i=0; i<10; i++) manager.Tick();
+        Pump();
+        Assert(first.Edges.Count == 1 && first.Edges[0] == 0x181818 && first.Frames.Count == 0, "App accent, image or duplicate sent as background");
+        theme.Enabled = true; theme.Palette = ThemePalette.Spectrum;
+        manager.Configure(new SurfaceAppearanceState(theme, options, Color.Red, true, playerLight:true));
+        manager.Tick(); Pump();
+        Assert(first.Edges.Count == 2 && first.Edges[1] == 0xf5f5f5, "Light background lost");
+        channel.SetTarget(0); target = next.Handle; manager.Tick(); Pump();
+        Assert(next.Edges.Count == 0, "Detached renderer accepted an edge");
+        channel.SetTarget(pid); manager.Tick(); Pump();
+        Assert(next.Edges.Count == 1 && next.Edges[0] == 0xf5f5f5, "New renderer did not get edge");
+        Assert(RendererAppearance.EdgeRgb(WallpaperPlayer.NetEase,null,ThemeTone.Original,Color.Teal)==0x008080 &&
+            RendererAppearance.EdgeRgb(WallpaperPlayer.QQMusic,null,ThemeTone.Original,Color.Teal)==0x181818,
+            "Album background leaked across players");
+        options.ExtendBottom = false; theme.Tone = ThemeTone.Dark;
+        manager.Configure(new SurfaceAppearanceState(theme, options, Color.Lime, true));
+        manager.Tick(); Pump(); Assert(next.Edges.Count == 1, "Disabled edge still updates");
+    }
+
     private static void Channel()
     {
         using (var first = new Fixture())

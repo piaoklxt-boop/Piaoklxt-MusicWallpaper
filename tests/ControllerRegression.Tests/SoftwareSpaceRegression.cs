@@ -13,6 +13,7 @@ internal static class SoftwareSpaceRegression
         run("lyrics scope revalidates marker paths without rescanning unrelated children", MarkerPaths);
         run("software space captures deep navigation and excludes inactive descendants", CaptureTree);
         run("software space text writes verify the live semantic identity", TextValue);
+        run("taskbar background ignores legacy image sampling depth", BackgroundOnly);
         run("software space taskbar preferences survive save and clamp configuration", TaskbarSettings);
         run("software space palettes remain within the selected hue family", Palettes);
         run("software space controls submit taskbar and palette choices", PanelChoices);
@@ -71,12 +72,27 @@ internal static class SoftwareSpaceRegression
             Assert(!QQMusicAccessibility.AccessTextValue(form.Root, edit, true, ref value), "A read-only editor accepted input.");
         }
     }
+    private static void BackgroundOnly()
+    {
+        string path=Path.GetTempFileName();
+        try
+        {
+            File.WriteAllText(path, "ExtendBottom=1\nEdgeDepth=100\n");
+            var deep=ExplorerAppearanceSettings.Load(path);
+            File.WriteAllText(path, "ExtendBottom=1\nEdgeDepth=1\n");
+            var shallow=ExplorerAppearanceSettings.Load(path);
+            Assert(deep.ExtendBottom && deep.SameValues(shallow), "Legacy depth can still alter the taskbar background");
+            using var form=new ControlPanelForm(new ThemePreferences(),deep);
+            Assert(form.Controls.Find("EdgeDepth",true).Length==0 && form.ReadExplorer().ExtendBottom, "Obsolete image sampling slider or lost extension");
+        }
+        finally { File.Delete(path); }
+    }
     private static void TaskbarSettings()
     {
         string path = Path.Combine(Path.GetTempPath(), "MusicWallpaper-appearance-" + Guid.NewGuid().ToString("N") + ".ini");
         try
         {
-            var settings = new ExplorerAppearanceSettings { Enabled = false, TaskbarAcrylic = true, TaskbarTransparency = 87, ExtendBottom = true, EdgeDepth = 7 };
+            var settings = new ExplorerAppearanceSettings { Enabled = false, TaskbarAcrylic = true, TaskbarTransparency = 87, ExtendBottom = true };
             settings.Save(path);
             Assert(ExplorerAppearanceSettings.Load(path).SameValues(settings), "Taskbar values were lost on save.");
             string config = settings.CreateTaskbarConfiguration("[Mod]\nDisabled=1\n[Settings]\ncontrolStyles[9].target=old\n");
@@ -89,7 +105,7 @@ internal static class SoftwareSpaceRegression
                 colorOnly.Contains("Rectangle#BackgroundFill") && colorOnly.Contains("TintOpacity=\"0.13\""),
                 "Color without blur must still target the native background only");
             File.WriteAllText(path, "EdgeDepth=0\nTaskbarTransparency=500\nPalette=99\n");
-            Assert(ExplorerAppearanceSettings.Load(path).EdgeDepth == 1 && ExplorerAppearanceSettings.Load(path).TaskbarTransparency == 100,
+            Assert(!ExplorerAppearanceSettings.Load(path).ExtendBottom && ExplorerAppearanceSettings.Load(path).TaskbarTransparency == 100,
                 "Invalid extension settings escaped clamping.");
             Assert(ThemePreferences.Load(path).Palette == ThemePalette.MonochromeGradient, "Invalid palette escaped clamping.");
         }
@@ -109,9 +125,9 @@ internal static class SoftwareSpaceRegression
     private static void PanelChoices()
     {
         using (var form = new ControlPanelForm(new ThemePreferences { Palette = ThemePalette.Cool },
-            new ExplorerAppearanceSettings { TaskbarAcrylic = true, ExtendBottom = true, EdgeDepth = 9 }))
+            new ExplorerAppearanceSettings { TaskbarAcrylic = true, ExtendBottom = true }))
         {
-            Assert(form.ReadTheme().Palette == ThemePalette.Cool && form.ReadExplorer().TaskbarAcrylic && form.ReadExplorer().ExtendBottom && form.ReadExplorer().EdgeDepth == 9,
+            Assert(form.ReadTheme().Palette == ThemePalette.Cool && form.ReadExplorer().TaskbarAcrylic && form.ReadExplorer().ExtendBottom,
                 "Control panel changed the loaded theme/taskbar preferences.");
         }
     }

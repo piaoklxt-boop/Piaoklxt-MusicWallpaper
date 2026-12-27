@@ -46,11 +46,17 @@ App::App(winrt::ContainerVisual root)
     m_brush.Stretch(winrt::CompositionStretch::Uniform);
     m_root.Children().InsertAtTop(m_content);
 
-    // One GPU composition brush over the mirror and its bottom extension.
+    // The edge is a separate opaque color. Never attach a capture surface to it.
+    m_edge = m_compositor.CreateSpriteVisual();
+    m_edge.Brush(m_compositor.CreateColorBrush(winrt::Color{ 255, 24, 24, 24 }));
+    m_edge.IsVisible(false);
+    m_root.Children().InsertAtBottom(m_edge);
+
+    // Clip the player's tint to the work area. Taskbar tint belongs to the shell.
     // No extra capture, pixel readback, source mutation or input-owning window.
     m_tintBrush = m_compositor.CreateColorBrush(winrt::Color{ 0, 0, 0, 0 });
     m_tint = m_compositor.CreateSpriteVisual();
-    m_tint.RelativeSizeAdjustment({ 1, 1 });
+    m_tint.RelativeSizeAdjustment({ 0, 0 });
     m_tint.Brush(m_tintBrush);
     m_tint.IsVisible(false);
     m_root.Children().InsertAtTop(m_tint);
@@ -122,27 +128,30 @@ uint32_t App::QQMusicTint() const
         (static_cast<uint32_t>(color.G) << 8) | color.B;
 }
 
-void App::SetDesktopViewport(float width, float height, float extension, int edgeDepth)
+void App::SetEdgeColor(uint32_t rgb)
 {
-    // Main capture and input geometry remain the work area. Only the strip below
-    // that surface is stretched; no texture readback and no second capture.
+    auto brush = m_edge.Brush().as<winrt::CompositionColorBrush>();
+    brush.Color(winrt::Color{ 255, static_cast<uint8_t>(rgb >> 16),
+        static_cast<uint8_t>(rgb >> 8), static_cast<uint8_t>(rgb) });
+}
+
+uint32_t App::EdgeColor() const
+{
+    if (!m_edge.IsVisible()) return 0;
+    auto brush = m_edge.Brush().try_as<winrt::CompositionColorBrush>();
+    if (!brush) return 0;
+    auto c = brush.Color();
+    return (uint32_t(c.A) << 24) | (uint32_t(c.R) << 16) | (uint32_t(c.G) << 8) | c.B;
+}
+
+void App::SetDesktopViewport(float width, float height, float extension)
+{
+    // Only geometry is shared. No source pixels, visual surface or texture reads.
     m_content.AnchorPoint({ 0, 0 });
     m_content.RelativeOffsetAdjustment({ 0, 0, 0 });
     m_content.RelativeSizeAdjustment({ 0, 0 });
     m_content.Size({ width, height });
-    if (!m_edge)
-    {
-        m_edgeSurface = m_compositor.CreateVisualSurface();
-        m_edgeSurface.SourceVisual(m_content);
-        auto brush = m_compositor.CreateSurfaceBrush(m_edgeSurface);
-        brush.Stretch(winrt::CompositionStretch::Fill);
-        m_edge = m_compositor.CreateSpriteVisual();
-        m_edge.Brush(brush);
-        m_root.Children().InsertAtBottom(m_edge);
-    }
-    float strip = std::max(1.0f, height * std::clamp(edgeDepth, 1, 100) / 100.0f);
-    m_edgeSurface.SourceOffset({ 0, height - strip });
-    m_edgeSurface.SourceSize({ width, strip });
+    m_tint.Size({ width, height });
     m_edge.Offset({ 0, height, 0 });
     m_edge.Size({ width, std::max(0.0f, extension) });
     m_edge.IsVisible(extension > 0);

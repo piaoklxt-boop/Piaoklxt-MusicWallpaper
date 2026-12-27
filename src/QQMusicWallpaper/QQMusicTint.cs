@@ -31,6 +31,8 @@ internal sealed class RendererTintChannel
     [DllImport("user32.dll", CharSet = CharSet.Unicode)]
     private static extern uint RegisterWindowMessage(string name);
     internal static readonly uint Message = RegisterWindowMessage("PiaoklxtMusicWallpaper.QQMusicTint.v1");
+    internal static readonly uint EdgeMessage = RegisterWindowMessage("PiaoklxtMusicWallpaper.EdgeColor.v1");
+    private int? edgeSent;
     private readonly object gate = new object();
     private readonly Func<uint, IntPtr> find;
     private uint pid;
@@ -45,8 +47,17 @@ internal sealed class RendererTintChannel
     internal RendererTintChannel(Func<uint, IntPtr> find) { this.find = find; }
     internal void SetTarget(uint processId)
     {
-        lock (gate) { pid = processId; window = IntPtr.Zero; lastField = null; sent = null; nextDiscovery = nextField = DateTime.MinValue; }
+        lock (gate) { pid = processId; edgeSent = null; window = IntPtr.Zero; lastField = null; sent = null; nextDiscovery = nextField = DateTime.MinValue; }
     }
+    internal void ApplyEdge(int rgb)
+    {
+        lock (gate)
+        {
+            if (EdgeMessage == 0 || !FindTarget() || edgeSent == rgb) return;
+            if (Native.PostMessage(window, EdgeMessage, new IntPtr(rgb), IntPtr.Zero)) edgeSent = rgb;
+        }
+    }
+
     internal void Apply(int argb)
     {
         lock (gate)
@@ -70,6 +81,7 @@ internal sealed class RendererTintChannel
         {
             if (DateTime.UtcNow < nextDiscovery) return false;
             nextDiscovery = DateTime.UtcNow.AddSeconds(1);
+            edgeSent = null;
             window = find(pid);
             if (window == IntPtr.Zero) return false;
             Native.GetWindowThreadProcessId(window, out owner);

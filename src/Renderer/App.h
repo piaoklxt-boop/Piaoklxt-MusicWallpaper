@@ -32,7 +32,9 @@ public:
 
     void StopCapture();
     void InitializeWithWindow(HWND window);
-    void SetDesktopViewport(float width, float height, float extension, int edgeDepth);
+    void SetDesktopViewport(float width, float height, float extension);
+    void SetEdgeColor(uint32_t rgb);
+    uint32_t EdgeColor() const;
     void SetQQMusicTint(uint32_t argb);
     uint32_t QQMusicTint() const;
     void SetQQMusicField(uint32_t const* pixels, int strength);
@@ -49,7 +51,6 @@ private:
     winrt::Windows::UI::Composition::SpriteVisual m_content{ nullptr };
     winrt::Windows::UI::Composition::CompositionSurfaceBrush m_brush{ nullptr };
     winrt::Windows::UI::Composition::SpriteVisual m_edge{ nullptr };
-    winrt::Windows::UI::Composition::CompositionVisualSurface m_edgeSurface{ nullptr };
     winrt::Windows::UI::Composition::SpriteVisual m_tint{ nullptr };
     winrt::Windows::UI::Composition::CompositionColorBrush m_tintBrush{ nullptr };
     winrt::com_ptr<ID3D11Device> m_tintDevice;

@@ -260,3 +260,9 @@ This is the project record of approaches that failed during development. It cont
 - A normal launch of the staged copy loads the bundled styling runtime. Exiting it to start the installed copy unloads and reloads the same Explorer modules. During one such sequence Windows reported two Explorer faults in Microsoft.UI.Xaml.dll and a first-frame timeout. The underlying XAML failure remains unconfirmed.
 - Run the extracted controller with `--verify-capture` for the pre-installation capture check. This skips automatic shell runtime startup, sign-in registration and the update check. Leave the settings panel unchanged during the check. A normal launch of the installed copy verifies shell integration separately.
 - Check for both folder windows and XamlExplorerHostIslandWindow_WASDK before cycling the runtime, including zero-area hosts. Check Windows fault events and desktop process continuity across shutdown and startup. Reject a failed trial even if the controller is still responding. Confirm the installed hashes, renderer attachment, native lyric properties, minimized recovery and unchanged user settings.
+
+### Taskbar extension and visible first frame
+
+- Copying a captured strip into the taskbar background also copied the playback controls. At a legacy depth of 100 the entire player was compressed into the taskbar. Give the extension its own opaque color brush and keep the player tint within the work area.
+- A capture handshake and a valid brush can both succeed while the layered renderer remains invisible. Initialize its alpha independently of the extension option and verify full opacity after desktop attachment before signalling readiness.
+- During a local check, compare the actual desktop above the taskbar with the selected source. Confirm the non-icon area has no compressed imagery. Exercise the extension switch and verify the brush remains a single color for old depth inputs. A locked session cannot establish visual acceptance.

@@ -103,7 +103,6 @@ internal sealed class ExplorerAppearanceSettings
     public bool TaskbarAcrylic;
     public int TaskbarTransparency = 65;
     public bool ExtendBottom;
-    public int EdgeDepth = 1;
 
     public static string SettingsPath { get { return Path.Combine(AppPaths.DataDirectory, "explorer-appearance.ini"); } }
 
@@ -122,7 +121,6 @@ internal sealed class ExplorerAppearanceSettings
         value.TaskbarAcrylic = AppearanceIni.ReadInt(text, "TaskbarAcrylic", 0, 0, 1) == 1;
         value.TaskbarTransparency = AppearanceIni.ReadInt(text, "TaskbarTransparency", 65, 0, 100);
         value.ExtendBottom = AppearanceIni.ReadInt(text, "ExtendBottom", 0, 0, 1) == 1;
-        value.EdgeDepth = AppearanceIni.ReadInt(text, "EdgeDepth", 1, 1, 100);
         value.FolderSizes = AppearanceIni.ReadInt(text, "FolderSizes", 1, 0, 1) == 1;
         return value;
     }
@@ -134,7 +132,7 @@ internal sealed class ExplorerAppearanceSettings
             "\nFileAreaAcrylic=" + (FileAreaAcrylic ? 1 : 0) +
             "\nHeaderStyle=" + (int)HeaderStyle + "\nHeaderTint=" + HeaderTint +
             "\nTaskbarAcrylic=" + (TaskbarAcrylic ? 1 : 0) + "\nTaskbarTransparency=" + TaskbarTransparency +
-            "\nExtendBottom=" + (ExtendBottom ? 1 : 0) + "\nEdgeDepth=" + EdgeDepth +
+            "\nExtendBottom=" + (ExtendBottom ? 1 : 0) +
             "\nFolderSizes=" + (FolderSizes ? 1 : 0) + "\n";
         AppearanceIni.WriteAtomic(path, text, Encoding.UTF8);
     }
@@ -145,7 +143,7 @@ internal sealed class ExplorerAppearanceSettings
             TintGray == other.TintGray && SidebarAcrylic == other.SidebarAcrylic && FileAreaAcrylic == other.FileAreaAcrylic &&
             HeaderStyle == other.HeaderStyle && HeaderTint == other.HeaderTint &&
             TaskbarBackground == other.TaskbarBackground && TaskbarAcrylic == other.TaskbarAcrylic && TaskbarTransparency == other.TaskbarTransparency &&
-            ExtendBottom == other.ExtendBottom && EdgeDepth == other.EdgeDepth && FolderSizes == other.FolderSizes;
+            ExtendBottom == other.ExtendBottom && FolderSizes == other.FolderSizes;
     }
 
     internal ExplorerAppearanceSettings Copy() { return (ExplorerAppearanceSettings)MemberwiseClone(); }

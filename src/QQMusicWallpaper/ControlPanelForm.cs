@@ -34,9 +34,8 @@ internal sealed class ControlPanelForm : Form
     private readonly TrackBar qqMusicTint = Slider("QQMusicTint", 0, 45);
     private readonly CheckBox taskbarColors = Check("TaskbarColors", "任务栏叠加主题配色（含炫彩与渐变）");
     private readonly CheckBox taskbar = Check("TaskbarAcrylic", "任务栏使用亚克力");
-    private readonly CheckBox extendBottom = Check("ExtendBottom", "向下延伸壁纸底边至任务栏");
+    private readonly CheckBox extendBottom = Check("ExtendBottom", "将壁纸背景色延伸到任务栏下方");
     private readonly TrackBar taskbarTransparency = Slider("TaskbarTransparency", 0, 100);
-    private readonly TrackBar edgeDepth = Slider("EdgeDepth", 1, 100);
     private readonly Button apply = new Button { Name = "Apply", Text = "应用", AutoSize = true, MinimumSize = new Size(88, 32) };
     private readonly Button defaults = new Button { Name = "Defaults", Text = "恢复默认值", AutoSize = true, MinimumSize = new Size(104, 32) };
     private readonly Label status = new Label { Name = "Status", AutoSize = true, Dock = DockStyle.Fill, Padding = new Padding(0, 8, 0, 8) };
@@ -188,8 +187,7 @@ internal sealed class ControlPanelForm : Form
         var w = b;
         Add(w, Section("任务栏下方的壁纸"));
         Add(w, extendBottom);
-        Add(w, SliderRow("底边采样深度", edgeDepth, "%"));
-        Add(w, Hint("将最下方色带延伸到任务栏下方，保留上方画面的比例与点击位置。较小的采样深度更接近底边纯色；透过任务栏亚克力可以看到延伸画面。"));
+        Add(w, Hint("只延伸纯色背景，不复制歌词和播放控件。无法获取背景色时使用中性底色。"));
 
         var buttons = new TableLayoutPanel { Dock = DockStyle.Fill, AutoSize = true, ColumnCount = 4, RowCount = 1, Margin = new Padding(0, 8, 0, 0) };
         buttons.ColumnStyles.Add(new ColumnStyle(SizeType.AutoSize));
@@ -209,7 +207,7 @@ internal sealed class ControlPanelForm : Form
         AcceptButton = apply;
         CancelButton = close;
         foreach (var c in new[] { follow, shell, brightness, dark, explorerEnabled, sidebar, files, taskbar, extendBottom, word, excel, powerpoint, officeInterface, general, taskbarColors, folderSizes, qqMusic, lyricsOnly, playbackKeys }) c.CheckedChanged += delegate { MarkDirty(); };
-        foreach (var c in new[] { transparency, gray, headerTint, taskbarTransparency, edgeDepth, officeTint, generalTint, qqMusicTint }) c.ValueChanged += delegate { MarkDirty(); };
+        foreach (var c in new[] { transparency, gray, headerTint, taskbarTransparency, officeTint, generalTint, qqMusicTint }) c.ValueChanged += delegate { MarkDirty(); };
         palette.SelectedIndexChanged += delegate { UpdateAvailability(); UpdatePreview(); MarkDirty(); };
         colorSource.SelectedIndexChanged += delegate { UpdatePreview(); MarkDirty(); };
         tone.SelectedIndexChanged += delegate { UpdatePreview(); MarkDirty(); };
@@ -343,7 +341,7 @@ internal sealed class ControlPanelForm : Form
         officeInterface.Checked = theme.OfficeInterface;
         officeTint.Value = theme.OfficeTint;
         taskbar.Checked = explorer.TaskbarAcrylic; taskbarTransparency.Value = explorer.TaskbarTransparency;
-        extendBottom.Checked = explorer.ExtendBottom; edgeDepth.Value = explorer.EdgeDepth;
+        extendBottom.Checked = explorer.ExtendBottom;
         folderSizes.Checked = explorer.FolderSizes;
         loading = false;
         UpdateAvailability();
@@ -363,7 +361,7 @@ internal sealed class ControlPanelForm : Form
         lyricsOnly.Enabled = qqMusicTint.Enabled = follow.Checked && qqMusic.Checked;
         word.Enabled = excel.Enabled = powerpoint.Enabled = officeInterface.Enabled = follow.Checked;
         officeTint.Enabled = follow.Checked && officeInterface.Checked;
-        taskbarTransparency.Enabled = taskbar.Checked || (follow.Checked && taskbarColors.Checked); edgeDepth.Enabled = extendBottom.Checked;
+        taskbarTransparency.Enabled = taskbar.Checked || (follow.Checked && taskbarColors.Checked);
         dark.Enabled = follow.Checked && !brightness.Checked;
         transparency.Enabled = gray.Enabled = sidebar.Enabled = files.Enabled = header.Enabled = explorerEnabled.Checked;
         headerTint.Enabled = explorerEnabled.Checked && header.SelectedIndex == 0;
@@ -395,9 +393,9 @@ internal sealed class ControlPanelForm : Form
             ";brightness=" + brightness.Checked + ";dark=" + dark.Checked + ";palette=" + palette.SelectedIndex +
             ";tone=" + tone.SelectedIndex + ";general=" + general.Checked + ";generalTint=" + generalTint.Value + ";taskbarColors=" + taskbarColors.Checked +
             ";playbackKeys=" + playbackKeys.Checked + ";qqMusic=" + qqMusic.Checked + ";lyricsOnly=" + lyricsOnly.Checked + ";qqMusicTint=" + qqMusicTint.Value +
-            ";taskbar=" + taskbar.Checked + ";taskbarTransparency=" + taskbarTransparency.Value + ";edge=" + extendBottom.Checked + ";depth=" + edgeDepth.Value;
+            ";taskbar=" + taskbar.Checked + ";taskbarTransparency=" + taskbarTransparency.Value + ";edge=" + extendBottom.Checked;
     }
-    internal ExplorerAppearanceSettings ReadExplorer() { return new ExplorerAppearanceSettings { FolderSizes = folderSizes.Checked, Enabled = explorerEnabled.Checked, Transparency = transparency.Value, TintGray = gray.Value, SidebarAcrylic = sidebar.Checked, FileAreaAcrylic = files.Checked, HeaderStyle = (ExplorerHeaderStyle)header.SelectedIndex, HeaderTint = headerTint.Value, TaskbarAcrylic = taskbar.Checked, TaskbarTransparency = taskbarTransparency.Value, ExtendBottom = extendBottom.Checked, EdgeDepth = edgeDepth.Value }; }
+    internal ExplorerAppearanceSettings ReadExplorer() { return new ExplorerAppearanceSettings { FolderSizes = folderSizes.Checked, Enabled = explorerEnabled.Checked, Transparency = transparency.Value, TintGray = gray.Value, SidebarAcrylic = sidebar.Checked, FileAreaAcrylic = files.Checked, HeaderStyle = (ExplorerHeaderStyle)header.SelectedIndex, HeaderTint = headerTint.Value, TaskbarAcrylic = taskbar.Checked, TaskbarTransparency = taskbarTransparency.Value, ExtendBottom = extendBottom.Checked }; }
     internal ThemePreferences ReadTheme() { return new ThemePreferences { Enabled = follow.Checked, ColorizeShell = shell.Checked, MatchBrightness = brightness.Checked, DarkApps = dark.Checked, Palette = (ThemePalette)palette.SelectedIndex, ColorSource = (ThemeColorSource)colorSource.SelectedIndex, Tone = (ThemeTone)tone.SelectedIndex, GeneralApps = general.Checked, GeneralTint = generalTint.Value, QQMusic = qqMusic.Checked, LyricsOnly = lyricsOnly.Checked, PlaybackKeys = playbackKeys.Checked, Shortcuts = ReadShortcuts(), QQMusicTint = qqMusicTint.Value, TaskbarColors = taskbarColors.Checked, Word = word.Checked, Excel = excel.Checked, PowerPoint = powerpoint.Checked, OfficeInterface = officeInterface.Checked, OfficeTint = officeTint.Value }; }
     private void Apply()
     {

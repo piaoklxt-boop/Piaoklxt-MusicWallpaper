@@ -79,5 +79,4 @@ private:
     int m_width = 0;
     int m_height = 0;
     bool m_extendBottom = false;
-    int m_edgeDepth = 1;
 };

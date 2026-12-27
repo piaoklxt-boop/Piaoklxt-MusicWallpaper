@@ -69,14 +69,11 @@ SampleWindow::SampleWindow(int width, int height, std::shared_ptr<App> app)
     m_width = width;
     m_height = height;
     wchar_t option[16] = {};
-    if (GetEnvironmentVariableW(L"QQMUSIC_WALLPAPER_EDGE_DEPTH", option, ARRAYSIZE(option)))
-    {
-        int depth = _wtoi(option);
-        m_extendBottom = depth > 0;
-        m_edgeDepth = std::clamp(depth, 1, 100);
-    }
-    SetLayeredWindowAttributes(m_window, 0, 255, LWA_ALPHA);
+    if (GetEnvironmentVariableW(L"QQMUSIC_WALLPAPER_EXTEND_BOTTOM", option, ARRAYSIZE(option)) == 1)
+        m_extendBottom = option[0] == L'1';
 
+    // A layered window remains invisible until its alpha has been initialized.
+    SetLayeredWindowAttributes(m_window, 0, 255, LWA_ALPHA);
 }
 
 bool SampleWindow::AttachToDesktop()
@@ -122,6 +119,17 @@ bool SampleWindow::AttachToDesktop()
         return false;
     }
 
+    // A captured frame alone cannot establish that the desktop can display it.
+    BYTE alpha = 0;
+    DWORD flags = 0;
+    COLORREF key = 0;
+    if (!GetLayeredWindowAttributes(m_window, &key, &alpha, &flags) ||
+        !(flags & LWA_ALPHA) || alpha != 255)
+    {
+        RuntimeLog(L"desktop attach failed: layered window alpha unavailable");
+        return false;
+    }
+
     // Exact child order, front to back: icons, live renderer, static wallpaper.
     if (!SetWindowPos(worker, m_window, 0, 0, 0, 0,
         SWP_NOMOVE | SWP_NOSIZE | SWP_NOACTIVATE))
@@ -149,7 +157,7 @@ void SampleWindow::UpdateDesktopViewport()
     m_width = work.right - work.left;
     m_height = work.bottom - work.top + extension;
     m_app->SetDesktopViewport(static_cast<float>(m_width), static_cast<float>(work.bottom - work.top),
-        static_cast<float>(extension), m_edgeDepth);
+        static_cast<float>(extension));
     auto parent = GetParent(m_window);
     if (!parent) return;
     POINT origin{ work.left, work.top };
@@ -165,6 +173,14 @@ SampleWindow::~SampleWindow()
 LRESULT SampleWindow::MessageHandler(UINT const message, WPARAM const wparam, LPARAM const lparam)
 {
     static const UINT edgeSettings = RegisterWindowMessageW(L"PiaoklxtMusicWallpaper.EdgeSettings.v1");
+    static const UINT edgeColor = RegisterWindowMessageW(L"PiaoklxtMusicWallpaper.EdgeColor.v1");
+    static const UINT edgeQuery = RegisterWindowMessageW(L"PiaoklxtMusicWallpaper.EdgeColor.Query.v1");
+    if (edgeQuery && message == edgeQuery && m_app) return static_cast<LRESULT>(m_app->EdgeColor());
+    if (edgeColor && message == edgeColor && m_app)
+    {
+        m_app->SetEdgeColor(static_cast<uint32_t>(wparam));
+        return 0;
+    }
     static const UINT tintSettings = RegisterWindowMessageW(L"PiaoklxtMusicWallpaper.QQMusicTint.v1");
     static const UINT tintQuery = RegisterWindowMessageW(L"PiaoklxtMusicWallpaper.QQMusicTint.Query.v1");
     static const UINT fieldQuery = RegisterWindowMessageW(L"PiaoklxtMusicWallpaper.QQMusicTint.FieldHash.v1");
@@ -188,7 +204,6 @@ LRESULT SampleWindow::MessageHandler(UINT const message, WPARAM const wparam, LP
     if (message == edgeSettings && m_app)
     {
         m_extendBottom = wparam != 0;
-        m_edgeDepth = std::clamp(static_cast<int>(lparam), 1, 100);
         UpdateDesktopViewport();
         return 0;
     }

@@ -1002,8 +1002,7 @@ internal sealed partial class WallpaperContext : ApplicationContext
 			startInfo.EnvironmentVariables["QQMUSIC_WALLPAPER_TARGET_HWND"] =
 				qqWindow.ToInt64().ToString(System.Globalization.CultureInfo.InvariantCulture);
 			var appearance = ExplorerAppearanceSettings.Load(ExplorerAppearanceSettings.SettingsPath);
-            startInfo.EnvironmentVariables["QQMUSIC_WALLPAPER_EDGE_DEPTH"] =
-                (appearance.ExtendBottom ? appearance.EdgeDepth : 0).ToString(System.Globalization.CultureInfo.InvariantCulture);
+            startInfo.EnvironmentVariables["QQMUSIC_WALLPAPER_EXTEND_BOTTOM"] = appearance.ExtendBottom ? "1" : "0";
             rendererProcess = Process.Start(startInfo);
             RendererAppearance.Tint.SetTarget(rendererProcess == null ? 0 : (uint)rendererProcess.Id);
 			if (rendererProcess != null && rendererJob != IntPtr.Zero && !Native.AssignProcessToJobObject(rendererJob, rendererProcess.Handle))
