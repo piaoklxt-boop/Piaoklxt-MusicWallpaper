@@ -15,7 +15,6 @@ namespace ControllerRegression.Tests;
 internal static class AppearanceSurfacesRegression
 {
     [DllImport("user32.dll")] private static extern IntPtr WindowFromPoint(Point point);
-    [DllImport("user32.dll")] private static extern bool PrintWindow(IntPtr hwnd, IntPtr dc, uint flags);
 
     // Explicit fixture window supplied by the local test runner, never selected
     // by its document title. No input is sent and no existing document is edited.
@@ -27,42 +26,30 @@ internal static class AppearanceSurfacesRegression
             var explorer = new ExplorerAppearanceSettings { Enabled = false };
             var initial = new SurfaceAppearanceState(theme, explorer, Color.Teal, true);
             var kind = SurfaceWindows.Identify(target, initial);
-            Assert(kind == SurfaceKind.Word || kind == SurfaceKind.Excel || kind == SurfaceKind.PowerPoint, "Fixture is not an Office editor.");
+            Assert(kind == SurfaceKind.Application || kind == SurfaceKind.Word || kind == SurfaceKind.Excel || kind == SurfaceKind.PowerPoint, "Not a supported frame.");
             Rectangle bounds;
             Assert(SurfaceWindows.TryBounds(target, out bounds), "Fixture bounds unavailable.");
-            var content = SurfaceWindows.NativeOfficeContent(target, bounds, kind);
-            if (content.Length == 0) content = OfficeContentProbe.Capture(target, bounds);
-            Console.WriteLine(kind + " contentRegions=" + content.Length);
-            Assert(content.Length > 0, "Actual content geometry was not found.");
-            var point = new Point(content[0].Left + content[0].Width / 2, content[0].Top + content[0].Height / 2);
+            var point = new Point(bounds.Left + bounds.Width/2, bounds.Top + bounds.Height/2);
             IntPtr before = Native.GetAncestor(WindowFromPoint(point), 2);
             using (var manager = new AppearanceSurfaces((hwnd, state) => hwnd == target ? SurfaceWindows.Identify(hwnd, state) : SurfaceKind.None))
             {
                 manager.Configure(initial);
                 Pump(manager, 250);
-                Assert(Layers(manager).ContainsKey(target), "Fixture did not receive a surface.");
-                var surface = Layers(manager)[target];
+                var frame = manager.Frames[target];
+                Assert(frame.Current && frame.Applied && Layers(manager).Count == 0, "No native frame or unexpected overlay");
+                int start = frame.CaptionColor;
+                Pump(manager, 1350);
+                Assert(frame.CaptionColor != start && frame.BorderColor != -1, "Native colors did not change");
                 IntPtr after = Native.GetAncestor(WindowFromPoint(point), 2);
-                Assert(after == target || (before != target && before == after), "Display layer changed native hit testing: before=" + SurfaceWindows.ClassName(before) + " after=" + SurfaceWindows.ClassName(after));
-                if (after != target) Console.WriteLine("Native Office hit-through check skipped: fixture occluded");
-                SaveFixtureImage(target, bounds, kind + "-flow-0");
-                Pump(manager, 2000);
-                SaveFixtureImage(target, bounds, kind + "-flow-2");
-                theme.OfficeContent = false;
+                Assert(after == target || before == after, "Window hit target changed");
+                Console.WriteLine(kind + " DWM accepted caption=" + frame.CaptionColor.ToString("X6") +
+                    " border=" + frame.BorderColor.ToString("X6") + " overlays=" + Layers(manager).Count);
+                theme.OfficeInterface = theme.GeneralApps = false;
                 manager.Configure(new SurfaceAppearanceState(theme, explorer, Color.Teal, true));
-                Pump(manager, 1000);
-                Assert(surface.Visible && !surface.Region.IsVisible(point.X - bounds.X, point.Y - bounds.Y), "Content switch failed on real Office controls.");
-                theme.OfficeContent = true; theme.OfficeInterface = false;
-                manager.Configure(new SurfaceAppearanceState(theme, explorer, Color.Teal, true));
-                Pump(manager, 1000);
-                Assert(surface.Visible && surface.Region.IsVisible(point.X - bounds.X, point.Y - bounds.Y) &&
-                    !surface.Region.IsVisible(30, 10), "Interface switch failed on real Office controls.");
-                SaveFixtureImage(target, bounds, kind + "-content-only");
-                manager.Configure(new SurfaceAppearanceState(theme, explorer, Color.Teal, false));
                 manager.Tick();
-                Assert(Layers(manager).Count == 0, "Fixture retained a layer after pause.");
+                Assert(!frame.Current && manager.Frames.Count == 0 && Layers(manager).Count == 0, "Disable retained frame");
             }
-            Console.WriteLine(kind + " real-window region switches and cleanup passed; capture/hit-test skips listed above");
+            Console.WriteLine(kind + " frame and release passed");
             return 0;
         }
         catch (Exception error) { Console.WriteLine("FAIL " + error.Message); return 1; }
@@ -72,34 +59,6 @@ internal static class AppearanceSurfacesRegression
     {
         var watch = Stopwatch.StartNew();
         while (watch.ElapsedMilliseconds < milliseconds) { manager.Tick(); Application.DoEvents(); Thread.Sleep(35); }
-    }
-
-    private static void SaveFixtureImage(IntPtr target, Rectangle bounds, string name)
-    {
-        foreach (double x in new[] { .1, .5, .9 }) foreach (double y in new[] { .1, .5, .9 })
-            if (Native.GetAncestor(WindowFromPoint(new Point(bounds.Left + (int)(bounds.Width * x), bounds.Top + (int)(bounds.Height * y))), 2) != target)
-            { SaveNativeImage(target, bounds, name + "-native-only"); Console.WriteLine("Screen visual skipped: fixture occluded"); return; }
-        string output = Path.Combine(AppDomain.CurrentDomain.BaseDirectory, "appearance-visuals");
-        Directory.CreateDirectory(output);
-        using (var bitmap = new Bitmap(bounds.Width, bounds.Height))
-        using (var graphics = Graphics.FromImage(bitmap))
-        {
-            graphics.CopyFromScreen(bounds.Location, Point.Empty, bounds.Size);
-            bitmap.Save(Path.Combine(output, name + ".png"));
-        }
-    }
-
-    private static void SaveNativeImage(IntPtr target, Rectangle bounds, string name)
-    {
-        string output = Path.Combine(AppDomain.CurrentDomain.BaseDirectory, "appearance-visuals");
-        Directory.CreateDirectory(output);
-        using (var bitmap = new Bitmap(bounds.Width, bounds.Height))
-        using (var graphics = Graphics.FromImage(bitmap))
-        {
-            IntPtr dc = graphics.GetHdc();
-            try { PrintWindow(target, dc, 2); } finally { graphics.ReleaseHdc(dc); }
-            bitmap.Save(Path.Combine(output, name + ".png"));
-        }
     }
 
     // Opt-in, read-only probe. It emits geometry/counts, never document titles,
@@ -115,14 +74,7 @@ internal static class AppearanceSurfacesRegression
             Rectangle bounds;
             if (kind != SurfaceKind.None && Native.IsWindowVisible(hwnd) && SurfaceWindows.TryBounds(hwnd, out bounds))
             {
-                var rectangles = SurfaceWindows.NativeOfficeContent(hwnd, bounds, kind);
-                Console.WriteLine(kind + " size=" + bounds.Size + " minimized=" + Native.IsIconic(hwnd) + " nativeContent=" + rectangles.Length);
-                if (kind == SurfaceKind.PowerPoint && !Native.IsIconic(hwnd))
-                {
-                    var watch = Stopwatch.StartNew();
-                    try { Console.WriteLine("PowerPoint semanticContent=" + OfficeContentProbe.Capture(hwnd, bounds).Length + " ms=" + watch.ElapsedMilliseconds); }
-                    catch (Exception error) { Console.WriteLine("PowerPoint probe=" + error.GetType().Name); }
-                }
+                Console.WriteLine(kind + " size=" + bounds.Size + " minimized=" + Native.IsIconic(hwnd));
             }
             uint pid; Native.GetWindowThreadProcessId(hwnd, out pid);
             Native.RECT rect;
@@ -161,19 +113,19 @@ internal static class AppearanceSurfacesRegression
             using (var panel = new ControlPanelForm(new ThemePreferences(), new ExplorerAppearanceSettings()))
             {
                 Find<CheckBox>(panel, "Word").Checked = false;
-                Find<CheckBox>(panel, "OfficeContent").Checked = false;
+                Assert(panel.Controls.Find("OfficeContent", true).Length == 0, "Legacy overlay option still exposed.");
                 Find<TrackBar>(panel, "OfficeTint").Value = 31;
                 ThemePreferences submitted = null;
                 panel.ApplyRequested += (theme, explorer, done) => { submitted = theme; done(null); };
                 typeof(Button).GetMethod("OnClick", BindingFlags.NonPublic | BindingFlags.Instance)
                     .Invoke(Find<Button>(panel, "Apply"), new object[] { EventArgs.Empty });
                 Assert(submitted != null && !submitted.Word && submitted.Excel && submitted.PowerPoint &&
-                    !submitted.OfficeContent && submitted.OfficeInterface && submitted.OfficeTint == 31, "Panel submitted stale Office switches.");
+                    submitted.OfficeInterface && submitted.OfficeTint == 31, "Panel submitted stale Office switches.");
                 AppearanceIni.WriteAtomic(path, submitted.Serialize(), System.Text.Encoding.UTF8);
                 var loaded = ThemePreferences.Load(path);
                 Assert(loaded.Serialize() == submitted.Serialize(), "Restart lost Office preferences.");
                 Find<CheckBox>(panel, "FollowArtwork").Checked = false;
-                Assert(!Find<CheckBox>(panel, "Word").Enabled && !Find<CheckBox>(panel, "OfficeContent").Enabled,
+                Assert(!Find<CheckBox>(panel, "Word").Enabled && !Find<CheckBox>(panel, "OfficeInterface").Enabled,
                     "Office controls do not reflect the theme master switch.");
             }
         }
@@ -182,18 +134,22 @@ internal static class AppearanceSurfacesRegression
 
     private static void Masks()
     {
-        var window = new Rectangle(-100, 40, 800, 600);
-        var content = new[] { new Rectangle(-80, 240, 360, 360), new Rectangle(300, 240, 360, 360) };
-        using (var ui = AppearanceSurfaces.OfficeRegion(window, content, true, false))
-        using (var body = AppearanceSurfaces.OfficeRegion(window, content, false, true))
-        using (var unknown = AppearanceSurfaces.OfficeRegion(window, null, true, false))
-        using (var image = new Bitmap(800, 600))
-        using (var graphics = Graphics.FromImage(image))
+        string path = Path.GetTempFileName();
+        try
         {
-            Assert(ui.IsVisible(20, 30) && !ui.IsVisible(100, 250) && !ui.IsVisible(500, 250), "UI tint covers a document pane.");
-            Assert(!body.IsVisible(20, 30) && body.IsVisible(100, 250) && body.IsVisible(500, 250), "Content-only tint leaks into UI.");
-            Assert(unknown.IsEmpty(graphics), "Unknown content boundaries must not tint the whole window.");
+            File.WriteAllText(path, "OfficeContent=1\nOfficeInterface=0\nWord=1\nExcel=1\nPowerPoint=1\n");
+            var theme = ThemePreferences.Load(path);
+            Assert(theme.Serialize().Contains("OfficeContent=0"), "Unsafe legacy content option persisted");
+            using var owner = Owner();
+            foreach (var kind in new[] { SurfaceKind.Word, SurfaceKind.Excel, SurfaceKind.PowerPoint })
+            using (var manager = new AppearanceSurfaces((h,s) => h == owner.Handle ? kind : SurfaceKind.None))
+            {
+                manager.Configure(new SurfaceAppearanceState(theme,new ExplorerAppearanceSettings(),Color.Teal,true));
+                manager.Tick();
+                Assert(manager.Frames.Count == 0 && Layers(manager).Count == 0, "Content-only config touched the client or frame");
+            }
         }
+        finally { File.Delete(path); }
     }
 
     private static Form Owner()
@@ -209,7 +165,7 @@ internal static class AppearanceSurfacesRegression
     private static void WindowLifecycle()
     {
         using (var owner = Owner())
-        using (var surface = new TintSurface(owner.Handle, (uint)Process.GetCurrentProcess().Id, SurfaceKind.Word))
+        using (var surface = new TintSurface(owner.Handle, (uint)Process.GetCurrentProcess().Id, SurfaceKind.QQMusic))
         using (var region = new Region(new Rectangle(0, 0, 800, 600)))
         {
             IntPtr foreground = Native.GetForegroundWindow();
@@ -239,27 +195,29 @@ internal static class AppearanceSurfacesRegression
             var settings = new ThemePreferences { Palette = ThemePalette.Spectrum };
             manager.Configure(new SurfaceAppearanceState(settings, new ExplorerAppearanceSettings(), Color.Blue, true));
             manager.Tick();
-            Assert(Layers(manager).Count == 1, "Enabled Office app did not acquire a display layer.");
-            var layer = Layers(manager)[owner.Handle];
-            Assert(layer.Visible && layer.Field != null, "Flow did not reach the actual display surface.");
+            Assert(Layers(manager).Count == 0 && manager.Frames.Count == 1, "Office did not acquire a native frame");
+            var frame = manager.Frames[owner.Handle];
+            Assert(frame.Applied, "DWM rejected Office frame");
             owner.Bounds = new Rectangle(-17500, -18000, 700, 500);
             manager.Tick();
-            Rectangle actual; SurfaceWindows.TryBounds(owner.Handle, out actual);
-            Assert(layer.Bounds == actual, "Manager retained stale geometry after movement.");
+            Assert(frame.Current, "Manager lost frame on move");
             Native.ShowWindow(owner.Handle, 6);
-            manager.Tick();
-            Assert(!Native.IsWindowVisible(layer.Handle), "Minimized Office retained a visible layer.");
+            Pump(manager,200);
+            Assert(!frame.Current && manager.Frames.Count == 0, "Minimized Office retained a frame");
             Native.ShowWindow(owner.Handle, 4);
+            manager.Configure(new SurfaceAppearanceState(settings, new ExplorerAppearanceSettings(), Color.Blue, true));
+            manager.Tick();
+            frame = manager.Frames[owner.Handle];
             settings.Word = false;
             manager.Configure(new SurfaceAppearanceState(settings, new ExplorerAppearanceSettings(), Color.Blue, true));
             manager.Tick();
-            Assert(Layers(manager).Count == 0 && layer.IsDisposed, "App disable leaked a layer.");
+            Assert(Layers(manager).Count == 0 && !frame.Current && manager.Frames.Count == 0, "App disable leaked a layer.");
             settings.Word = true;
             manager.Configure(new SurfaceAppearanceState(settings, new ExplorerAppearanceSettings(), Color.Blue, true));
             manager.Tick();
             manager.Configure(new SurfaceAppearanceState(settings, new ExplorerAppearanceSettings(), Color.Blue, false));
             manager.Tick();
-            Assert(Layers(manager).Count == 0, "Wallpaper pause retained themed windows.");
+            Assert(Layers(manager).Count == 0 && manager.Frames.Count == 0, "Wallpaper pause retained themed windows.");
         }
     }
 

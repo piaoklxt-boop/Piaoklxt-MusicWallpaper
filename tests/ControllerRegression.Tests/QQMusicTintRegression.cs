@@ -283,10 +283,10 @@ internal static class QQMusicTintRegression
                 var theme = new ThemePreferences { Palette = ThemePalette.Spectrum, LyricsOnly = false };
                 manager.Configure(new SurfaceAppearanceState(theme, new ExplorerAppearanceSettings(), Color.Teal, true, true)); manager.Tick();
                 var layers = (Dictionary<IntPtr,TintSurface>)typeof(AppearanceSurfaces).GetField("surfaces", BindingFlags.Instance | BindingFlags.NonPublic).GetValue(manager);
-                Assert(layers.Count == 2, "Active surface fixture incomplete");
+                Assert(layers.Count == 1 && manager.Frames[word.Handle].Applied, "Active surface fixture incomplete");
                 int frames = receiver.Frames.Count;
                 manager.Configure(new SurfaceAppearanceState(theme, new ExplorerAppearanceSettings(), Color.Teal, false, true)); manager.Tick(); Pump();
-                Assert(layers.Count == 1 && layers.ContainsKey(qq.Handle) && layers[qq.Handle].Field != null, "Pausing wallpaper removed QQ window theme or kept other applications");
+                Assert(manager.Frames.Count == 0 && layers.Count == 1 && layers.ContainsKey(qq.Handle) && layers[qq.Handle].Field != null, "Pausing wallpaper removed QQ window theme or kept other applications");
                 Assert(receiver.Frames.Count == frames && receiver.Colors[receiver.Colors.Count - 1] == 0, "Paused desktop renderer retained a color field");
                 theme.Enabled = false;
                 manager.Configure(new SurfaceAppearanceState(theme, new ExplorerAppearanceSettings(), Color.Teal, false, true)); manager.Tick();

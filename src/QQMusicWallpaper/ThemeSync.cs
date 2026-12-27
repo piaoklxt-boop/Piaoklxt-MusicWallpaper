@@ -49,7 +49,6 @@ namespace QQMusicWallpaperThemeSync
             }
             if (args.Length > 0 && args[0] == "--restore")
             {
-                ExplorerTint.Reset();
                 ThemeRegistry.Restore(Path.Combine(root, "theme-original.reg.txt"));
                 return;
             }
@@ -122,9 +121,6 @@ namespace QQMusicWallpaperThemeSync
             // new wallpaper session snapshots the user's current color choices.
             if (File.Exists(backupPath)) ThemeRegistry.Restore(backupPath);
             wallpaperSessionActive = showTray || hostMenu != null;
-            // Clear caption overrides left by older versions. Explorer's top row
-            // now uses its native appearance; no per-window DWM tint is applied.
-            ExplorerTint.Reset();
             var menu = hostMenu ?? new ContextMenu();
             accentItem = menu.MenuItems.Add("随 QQ 音乐桌面同步系统主题色", (s, e) => ToggleAccent());
             brightnessItem = menu.MenuItems.Add("同时切换系统明暗", (s, e) => ToggleBrightness());
@@ -261,7 +257,6 @@ namespace QQMusicWallpaperThemeSync
             {
                 shuttingDown = true;
                 wallpaperSessionActive = false;
-                ExplorerTint.Reset();
                 ThemeRegistry.Restore(backupPath);
                 surfaces.Dispose();
             }
@@ -336,7 +331,6 @@ namespace QQMusicWallpaperThemeSync
                 {
                     enabled = false;
                     SaveSettings();
-                    ExplorerTint.Reset();
                     ThemeRegistry.Restore(backupPath);
                     lastColor = Color.Empty;
                     lastLight = null;
@@ -367,7 +361,6 @@ namespace QQMusicWallpaperThemeSync
                 if (!wallpaperSessionActive) return;
                 wallpaperSessionActive = false;
                 samples.Clear();
-                ExplorerTint.Reset();
                 ThemeRegistry.Restore(backupPath);
                 lastColor = Color.Empty;
                 lastLight = null;
@@ -438,39 +431,6 @@ namespace QQMusicWallpaperThemeSync
                 }
                 return true;
             }
-        }
-    }
-
-    internal static class ExplorerTint
-    {
-        private delegate bool EnumProc(IntPtr hwnd, IntPtr data);
-        [DllImport("user32.dll")] private static extern bool EnumWindows(EnumProc callback, IntPtr data);
-        [DllImport("user32.dll", CharSet = CharSet.Unicode)] private static extern int GetClassName(IntPtr hwnd, StringBuilder name, int count);
-        [DllImport("user32.dll")] private static extern uint GetWindowThreadProcessId(IntPtr hwnd, out uint processId);
-        [DllImport("dwmapi.dll")] private static extern int DwmSetWindowAttribute(IntPtr hwnd, int attribute, ref int value, int size);
-
-        public static void Reset()
-        {
-            int defaultColor = unchecked((int)0xFFFFFFFF);
-            Visit(hwnd =>
-            {
-                DwmSetWindowAttribute(hwnd, 35, ref defaultColor, 4);
-                DwmSetWindowAttribute(hwnd, 34, ref defaultColor, 4);
-                DwmSetWindowAttribute(hwnd, 36, ref defaultColor, 4);
-            });
-        }
-
-        private static void Visit(Action<IntPtr> action)
-        {
-            EnumWindows((hwnd, data) =>
-            {
-                var name = new StringBuilder(64);
-                GetClassName(hwnd, name, name.Capacity);
-                if (name.ToString() != "CabinetWClass" && name.ToString() != "ExploreWClass") return true;
-                uint pid; GetWindowThreadProcessId(hwnd, out pid);
-                if (QQMusicWallpaper.ProcessIdentity.Matches(pid, "explorer")) action(hwnd);
-                return true;
-            }, IntPtr.Zero);
         }
     }
 

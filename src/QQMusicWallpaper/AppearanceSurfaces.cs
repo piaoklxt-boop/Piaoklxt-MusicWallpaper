@@ -5,8 +5,6 @@ using System.Drawing;
 using System.Drawing.Drawing2D;
 using System.Runtime.InteropServices;
 using System.Text;
-using System.Threading;
-using System.Windows.Automation;
 using System.Windows.Forms;
 
 namespace QQMusicWallpaper;
@@ -29,13 +27,13 @@ internal sealed class SurfaceAppearanceState
 }
 
 // Runs on the theme worker's UI thread, never the desktop input hook thread.
-// These are display-only, click-through surfaces. No formatting writes,
-// input interception or application injection is involved.
+// Only player windows use a foreground layer. Shell and app frames have separate owners.
 internal sealed class AppearanceSurfaces : IDisposable
 {
     private readonly System.Windows.Forms.Timer timer;
     private readonly Dictionary<IntPtr, TintSurface> surfaces = new Dictionary<IntPtr, TintSurface>();
-    private readonly OfficeContentProbe probe = new OfficeContentProbe();
+    internal readonly Dictionary<IntPtr, ApplicationFrame> Frames = new Dictionary<IntPtr, ApplicationFrame>();
+    private double nextFrameUpdate;
     private readonly Stopwatch clock = Stopwatch.StartNew();
     private volatile SurfaceAppearanceState state;
     private SurfaceAppearanceState previous;
@@ -93,7 +91,7 @@ internal sealed class AppearanceSurfaces : IDisposable
         bool generalColorAvailable = !current.Accent.IsEmpty ||
             (!ThemePaletteColors.UsesPlaybackColor(current.Theme.Palette) && ThemePaletteColors.IsFlowing(current.Theme.Palette));
         if (!generalColorAvailable) { Clear(); return; }
-        if (current != previous) { nextDiscovery = 0; previous = current; }
+        if (current != previous) { nextFrameUpdate = nextDiscovery = 0; previous = current; }
         double seconds = clock.Elapsed.TotalSeconds;
         if (seconds >= nextDiscovery)
         {
@@ -116,7 +114,7 @@ internal sealed class AppearanceSurfaces : IDisposable
             ? checkPage && current.NetEase?.Latest(lyricsWindow)?.IsLyrics == true
             : lyricsPage.Check(checkPage ? lyricsWindow : IntPtr.Zero);
         bool qqEnabled = current.QQWindowActive && (!scopeLyrics || lyricsVisible);
-        bool needsField = qqEnabled || surfaces.Count > qqSources || ShellBackground.Targets(current) != 0;
+        bool needsField = qqEnabled || Frames.Count != 0 || ShellBackground.Targets(current) != 0;
         if (flowing && needsField)
         {
             Color end = current.Theme.Palette == ThemePalette.MonochromeGradient &&
@@ -133,6 +131,23 @@ internal sealed class AppearanceSurfaces : IDisposable
         }
         Color accent = ThemePaletteColors.ApplyTone(current.Accent, current.Theme.Tone);
         Background.Publish(current, flowing ? field : null, accent);
+        if (Frames.Count != 0 && seconds >= nextFrameUpdate)
+        {
+            nextFrameUpdate = seconds + .125;
+            // DWM has two solid color slots. Sample the generated theme, never
+            // the app's pixels. A moving window carries both colors with it.
+            var top = flowing ? field.GetPixel(field.Width / 2, 0) : accent;
+            var edge = flowing ? field.GetPixel(field.Width - 1, field.Height - 1) : accent;
+            foreach (var pair in Frames)
+            {
+                if (!pair.Value.Current || !Native.IsWindowVisible(pair.Key) ||
+                    Native.IsIconic(pair.Key) || SurfaceWindows.IsCloaked(pair.Key))
+                { remove.Add(pair.Key); continue; }
+                pair.Value.Apply(top, edge, ApplicationFrame.Strength(pair.Value.Kind, current.Theme));
+            }
+            foreach (var hwnd in remove) { Frames[hwnd].Dispose(); Frames.Remove(hwnd); }
+            remove.Clear();
+        }
         if (current.Active && qqEnabled && flowing) tint.ApplyField(field, current.Theme.QQMusicTint);
         else tint.Apply(QQMusicTint.Resolve(current.Theme, current.Accent, current.Active && qqEnabled));
         foreach (var pair in surfaces)
@@ -147,65 +162,39 @@ internal sealed class AppearanceSurfaces : IDisposable
                 !SurfaceWindows.TryBounds(hwnd, out bounds) || bounds.Width < 2 || bounds.Height < 2 ||
                 (long)bounds.Width * bounds.Height > 16000000)
             { surface.Hide(); continue; }
-            Rectangle[] content = null;
-            var kind = surface.Kind;
-            if (kind != SurfaceKind.QQMusic && !generalColorAvailable) { surface.Hide(); continue; }
-            int strength = current.Theme.OfficeTint;
-            if (kind == SurfaceKind.QQMusic)
-            {
-                // The parked source is represented by the GPU renderer. Do not
-                // allocate or repaint a second full-sized offscreen color layer.
-                if (!qqEnabled || !IntersectsDisplay(bounds)) { surface.Hide(); continue; }
-                using (var region = new Region(new Rectangle(Point.Empty, bounds.Size)))
-                    surface.Present(bounds, region, current.Theme.QQMusicTint, flowing ? field : null, accent);
-            }
-            else if (kind == SurfaceKind.Word || kind == SurfaceKind.Excel || kind == SurfaceKind.PowerPoint)
-            {
-                if (current.Theme.OfficeInterface != current.Theme.OfficeContent)
-                {
-                    // Refresh native screen geometry every frame. Asynchronous
-                    // masks expire quickly and never survive a move or resize.
-                    content = SurfaceWindows.NativeOfficeContent(hwnd, bounds, kind);
-                    if (content.Length == 0) content = probe.Get(hwnd, bounds, pid);
-                    if (content == null || content.Length == 0) { surface.Hide(); continue; }
-                }
-                using (Region region = OfficeRegion(bounds, content, current.Theme.OfficeInterface, current.Theme.OfficeContent))
-                    surface.Present(bounds, region, strength, flowing ? field : null, accent);
-            }
-            else if (kind == SurfaceKind.Application)
-            {
-                using (var region = new Region(new Rectangle(Point.Empty, bounds.Size)))
-                    surface.Present(bounds, region, current.Theme.GeneralTint, flowing ? field : null, accent);
-            }
+            // The parked source is already represented by the GPU renderer.
+            if (!qqEnabled || !IntersectsDisplay(bounds)) { surface.Hide(); continue; }
+            using (var region = new Region(new Rectangle(Point.Empty, bounds.Size)))
+                surface.Present(bounds, region, current.Theme.QQMusicTint, flowing ? field : null, accent);
         }
         foreach (IntPtr hwnd in remove) { surfaces[hwnd].Dispose(); surfaces.Remove(hwnd); }
-    }
-
-    internal static Region OfficeRegion(Rectangle bounds, Rectangle[] content, bool ui, bool document)
-    {
-        var region = new Region(new Rectangle(Point.Empty, bounds.Size));
-        if (!ui && !document) { region.MakeEmpty(); return region; }
-        if (ui && document) return region;
-        if (content == null || content.Length == 0) { region.MakeEmpty(); return region; }
-        if (!ui) region.MakeEmpty();
-        foreach (Rectangle value in content)
-        {
-            Rectangle local = Rectangle.Intersect(bounds, value); local.Offset(-bounds.X, -bounds.Y);
-            if (ui) region.Exclude(local); else region.Union(local);
-        }
-        return region;
     }
 
     private void Discover(SurfaceAppearanceState current)
     {
         var wanted = new HashSet<IntPtr>();
+        var native = new HashSet<IntPtr>();
         Native.EnumWindows((hwnd, unused) =>
         {
             if (!Native.IsWindowVisible(hwnd) || Native.IsIconic(hwnd)) return true;
             SurfaceKind kind = identify(hwnd, current);
             // Native brush targets never enter the foreground surface map.
             if (kind == SurfaceKind.None || kind == SurfaceKind.Explorer || kind == SurfaceKind.Taskbar) return true;
-            if (!current.Active && kind != SurfaceKind.QQMusic) return true;
+            if (kind != SurfaceKind.QQMusic)
+            {
+                if (!current.Active || ApplicationFrame.Strength(kind, current.Theme) <= 0 ||
+                    SurfaceWindows.IsCloaked(hwnd) || SystemInformation.HighContrast) return true;
+                native.Add(hwnd);
+                ApplicationFrame old;
+                if (Frames.TryGetValue(hwnd, out old))
+                {
+                    if (old.Current && old.Kind == kind) return true;
+                    old.Dispose();
+                }
+                Frames[hwnd] = new ApplicationFrame(hwnd, kind);
+                nextFrameUpdate = 0;
+                return true;
+            }
             wanted.Add(hwnd);
             if (!surfaces.ContainsKey(hwnd))
             {
@@ -215,6 +204,9 @@ internal sealed class AppearanceSurfaces : IDisposable
             return true;
         }, IntPtr.Zero);
         var removed = new List<IntPtr>();
+        foreach (var hwnd in Frames.Keys) if (!native.Contains(hwnd)) removed.Add(hwnd);
+        foreach (var hwnd in removed) { Frames[hwnd].Dispose(); Frames.Remove(hwnd); }
+        removed.Clear();
         foreach (var pair in surfaces) if (!wanted.Contains(pair.Key)) removed.Add(pair.Key);
         foreach (IntPtr hwnd in removed) { surfaces[hwnd].Dispose(); surfaces.Remove(hwnd); }
     }
@@ -226,6 +218,8 @@ internal sealed class AppearanceSurfaces : IDisposable
         tint.Apply(0);
         foreach (var value in surfaces.Values) value.Dispose();
         surfaces.Clear();
+        foreach (var frame in Frames.Values) frame.Dispose();
+        Frames.Clear();
         if (field != null) { field.Dispose(); field = null; }
         nextDiscovery = 0;
     }
@@ -302,7 +296,7 @@ internal static class SurfaceWindows
                 return state.Player == WallpaperPlayer.QQMusic && IsQQMainWindow(hwnd) && state.QQWindowActive ? SurfaceKind.QQMusic : SurfaceKind.None;
             }
         }
-        bool content = state.Theme.OfficeTint > 0 && (state.Theme.OfficeInterface || state.Theme.OfficeContent);
+        bool content = state.Theme.OfficeTint > 0 && state.Theme.OfficeInterface;
         if (name == "OpusApp" && content && state.Theme.Word) { kind = SurfaceKind.Word; process = "WINWORD"; }
         else if (name == "XLMAIN" && content && state.Theme.Excel) { kind = SurfaceKind.Excel; process = "EXCEL"; }
         else if (name == "PPTFrameClass" && content && state.Theme.PowerPoint) { kind = SurfaceKind.PowerPoint; process = "POWERPNT"; }
@@ -352,7 +346,10 @@ internal static class SurfaceWindows
             using (var process = Process.GetProcessById((int)pid))
             {
                 string processName = process.ProcessName;
-                return !processName.Equals("QQMusic", StringComparison.OrdinalIgnoreCase) &&
+                return !processName.Equals("WINWORD", StringComparison.OrdinalIgnoreCase) &&
+                    !processName.Equals("EXCEL", StringComparison.OrdinalIgnoreCase) &&
+                    !processName.Equals("POWERPNT", StringComparison.OrdinalIgnoreCase) &&
+                    !processName.Equals("QQMusic", StringComparison.OrdinalIgnoreCase) &&
                     !processName.Equals("cloudmusic", StringComparison.OrdinalIgnoreCase) &&
                     !processName.StartsWith("Piaoklxt-MusicWallpaper", StringComparison.OrdinalIgnoreCase) &&
                     !processName.Equals("explorer", StringComparison.OrdinalIgnoreCase) &&
@@ -366,127 +363,6 @@ internal static class SurfaceWindows
         catch (System.ComponentModel.Win32Exception) { return false; }
     }
 
-    internal static Rectangle[] NativeOfficeContent(IntPtr window, Rectangle bounds, SurfaceKind kind)
-    {
-        using (new SurfaceDpiScope()) return ReadOfficeContent(window, bounds, kind);
-    }
-
-    private static Rectangle[] ReadOfficeContent(IntPtr window, Rectangle bounds, SurfaceKind kind)
-    {
-        var result = new List<Rectangle>();
-        string target = kind == SurfaceKind.Word ? "_WwG" : kind == SurfaceKind.Excel ? "EXCEL7" : "";
-        if (target.Length == 0) return result.ToArray();
-        Native.EnumChildWindows(window, (hwnd, unused) =>
-        {
-            Native.RECT rect;
-            if (Native.IsWindowVisible(hwnd) && ClassName(hwnd) == target && Native.GetWindowRect(hwnd, out rect))
-            {
-                Rectangle value = Rectangle.Intersect(bounds, Rectangle.FromLTRB(rect.Left, rect.Top, rect.Right, rect.Bottom));
-                if (value.Width > 0 && value.Height > 0) result.Add(value);
-            }
-            return true;
-        }, IntPtr.Zero);
-        return result.ToArray();
-    }
-
-}
-
-// UIA calls may stall in an external provider. At most one outstanding scan is
-// allowed; expired/moved results are discarded without waiting on a UI thread.
-internal sealed class OfficeContentProbe
-{
-    private sealed class Result
-    {
-        internal IntPtr Window; internal Rectangle Bounds; internal uint Pid;
-        internal Rectangle[] Content; internal DateTime Captured;
-    }
-    private readonly Dictionary<IntPtr, Result> cache = new Dictionary<IntPtr, Result>();
-    private readonly object gate = new object();
-    private int busy;
-
-    internal Rectangle[] Get(IntPtr hwnd, Rectangle bounds, uint pid)
-    {
-        Result result;
-        lock (gate) cache.TryGetValue(hwnd, out result);
-        bool valid = result != null && result.Pid == pid && result.Bounds == bounds &&
-            DateTime.UtcNow - result.Captured < TimeSpan.FromMilliseconds(750);
-        bool refresh = !valid || DateTime.UtcNow - result.Captured > TimeSpan.FromMilliseconds(300);
-        if (refresh && Interlocked.CompareExchange(ref busy, 1, 0) == 0)
-        {
-            AccessibilityWork.Current.Queue(unused =>
-            {
-                try
-                {
-                    Rectangle[] content = Capture(hwnd, bounds);
-                    Rectangle after; uint afterPid; Native.GetWindowThreadProcessId(hwnd, out afterPid);
-                    if (!SurfaceWindows.TryBounds(hwnd, out after) || after != bounds || afterPid != pid) return;
-                    lock (gate)
-                    {
-                        if (cache.Count > 32) cache.Clear();
-                        cache[hwnd] = new Result { Window = hwnd, Bounds = bounds, Pid = pid, Content = content, Captured = DateTime.UtcNow };
-                    }
-                }
-                catch (Exception) { /* A closed, busy or inaccessible Office window remains untinted. */ }
-                finally { Interlocked.Exchange(ref busy, 0); }
-            });
-        }
-        return valid ? result.Content : null;
-    }
-
-    internal static Rectangle[] Capture(IntPtr hwnd, Rectangle bounds)
-    {
-        if (SurfaceWindows.ClassName(hwnd) == "PPTFrameClass")
-        {
-            var slide = PowerPointContent.Capture(hwnd, bounds);
-            if (slide.Length > 0) return slide;
-        }
-        var result = new List<Rectangle>();
-        var queue = new Queue<AutomationElement>();
-        var watch = Stopwatch.StartNew();
-        queue.Enqueue(AutomationElement.FromHandle(hwnd));
-        int visited = 0;
-        while (queue.Count > 0 && visited++ < 350 && watch.ElapsedMilliseconds < 250)
-        {
-            var element = queue.Dequeue();
-            var info = element.Current;
-            if (info.IsOffscreen) continue;
-            if (info.ControlType == ControlType.ToolBar || info.ControlType == ControlType.MenuBar ||
-                info.ControlType == ControlType.TitleBar || info.ControlType == ControlType.StatusBar ||
-                info.ControlType == ControlType.Button || info.ControlType == ControlType.MenuItem) continue;
-            if (info.ControlType == ControlType.Document || info.ControlType == ControlType.DataGrid)
-            {
-                var r = info.BoundingRectangle;
-                if (!r.IsEmpty)
-                {
-                    var value = Rectangle.Intersect(bounds, Rectangle.FromLTRB((int)r.Left, (int)r.Top, (int)r.Right, (int)r.Bottom));
-                    if (value.Width > 0 && value.Height > 0) result.Add(value);
-                }
-                continue;
-            }
-            var child = TreeWalker.ControlViewWalker.GetFirstChild(element);
-            while (child != null && queue.Count + visited < 350 && watch.ElapsedMilliseconds < 250)
-            { queue.Enqueue(child); child = TreeWalker.ControlViewWalker.GetNextSibling(child); }
-        }
-        // A partial scan cannot safely exclude every document from UI-only tint.
-        return queue.Count == 0 ? result.ToArray() : new Rectangle[0];
-    }
-}
-
-// Foreground layers sit above glyphs. A full-window blend retains only
-// (1 - alpha) of each channel difference. Keep materials and player
-// compositing independent from this readability budget.
-internal static class SurfaceOpacity
-{
-    internal static double Resolve(SurfaceKind kind, int strength, bool field)
-    {
-        if (strength <= 0) return 0;
-        if (kind == SurfaceKind.QQMusic) return Math.Min(45, strength) / 100d;
-        double t = Math.Min(45, strength) / 45d;
-        // Flat washes reach 8% at the default setting. Preserve visible
-        // motion at 22, then leave the upper slider range for fine tuning.
-        if (!field) return .12 * (2 * t) / (1 + t);
-        return strength <= 22 ? .14 * strength / 22 : .14 + .01 * (Math.Min(45, strength) - 22) / 23;
-    }
 }
 
 internal sealed class TintSurface : Form
@@ -503,14 +379,14 @@ internal sealed class TintSurface : Form
     internal TintSurface(IntPtr target, uint pid, SurfaceKind kind)
     {
         Target = target; ProcessId = pid; Kind = kind;
-        if (kind == SurfaceKind.Explorer || kind == SurfaceKind.Taskbar)
-            throw new ArgumentException("Use ShellBackground to color the material below controls.", nameof(kind));
+        if (kind != SurfaceKind.QQMusic)
+            throw new ArgumentException("Foreground tint is reserved for the selected player.", nameof(kind));
         FormBorderStyle = FormBorderStyle.None; ShowInTaskbar = false;
         StartPosition = FormStartPosition.Manual; AutoScaleMode = AutoScaleMode.None;
         DoubleBuffered = true; TabStop = false;
         SetStyle(ControlStyles.Selectable, false);
         // Native ownership tracks minimize/restore and keeps the surface above
-        // only its target. Never promote Office to the global topmost band.
+        // only its target. Never promote the player to the global topmost band.
         using (new SurfaceDpiScope()) Native.SetWindowLongPtr(Handle, -8, target);
     }
 
@@ -542,7 +418,7 @@ internal sealed class TintSurface : Form
         }
         bool repaint = bitmap != null || Field != bitmap || accent != color || Bounds != bounds;
         Field = bitmap; accent = color; BackColor = color.IsEmpty ? Color.Gray : color;
-        Opacity = SurfaceOpacity.Resolve(Kind, strength, bitmap != null);
+        Opacity = Math.Min(45, strength) / 100d;
         Bounds = bounds;
         if (!Visible) Show();
         // Place immediately above the owner, underneath any menus, dialogs or

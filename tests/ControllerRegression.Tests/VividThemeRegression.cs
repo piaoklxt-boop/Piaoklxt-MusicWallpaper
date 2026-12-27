@@ -26,33 +26,18 @@ internal static class VividThemeRegression
     private static void Assert(bool value, string message) { if (!value) throw new Exception(message); }
     private static void VisibleMotion(ThemePalette palette)
     {
-        using (var owner = new Form { Bounds = new Rectangle(-18000, -18000, 320, 200) })
-        using (var surface = new TintSurface(owner.Handle, (uint)Process.GetCurrentProcess().Id, SurfaceKind.Word))
-        using (var region = new Region(new Rectangle(0, 0, 320, 200)))
-        using (var field0 = ThemePaletteColors.CreateField(palette, 0))
-        using (var field2 = ThemePaletteColors.CreateField(palette, 2))
-        using (var a = new Bitmap(320, 200))
-        using (var b = new Bitmap(320, 200))
+        using var a = ThemePaletteColors.CreateField(palette, 0);
+        using var b = ThemePaletteColors.CreateField(palette, 2);
+        double change = 0;
+        for(int x=0; x<a.Width; x++)
         {
-            surface.Present(owner.Bounds, region, new ThemePreferences().OfficeTint, field0, Color.Teal);
-            surface.DrawToBitmap(a, new Rectangle(Point.Empty, a.Size));
-            surface.Present(owner.Bounds, region, new ThemePreferences().OfficeTint, field2, Color.Teal);
-            surface.DrawToBitmap(b, new Rectangle(Point.Empty, b.Size));
-            double change = 0; int samples = 0;
-            for (int y = 10; y < 190; y += 10) for (int x = 10; x < 310; x += 10)
-            {
-                Color ca = a.GetPixel(x, y), cb = b.GetPixel(x, y);
-                change += (Math.Abs(ca.R-cb.R)+Math.Abs(ca.G-cb.G)+Math.Abs(ca.B-cb.B)) * surface.Opacity;
-                samples++;
-            }
-            double mean = change / samples;
-            Console.WriteLine("INFO " + palette + " composited 2-second RGB movement=" + mean.ToString("F2"));
-            string output = Path.Combine(AppDomain.CurrentDomain.BaseDirectory, "appearance-visuals");
-            Directory.CreateDirectory(output);
-            a.Save(Path.Combine(output, "vivid-" + palette + "-0.png"));
-            b.Save(Path.Combine(output, "vivid-" + palette + "-2.png"));
-            Assert(mean >= 23, "Color movement becomes too faint after actual display opacity: " + mean.ToString("F2"));
+            Color ca=ColorTranslator.FromWin32(ApplicationFrame.Blend(a.GetPixel(x,0),22,false));
+            Color cb=ColorTranslator.FromWin32(ApplicationFrame.Blend(b.GetPixel(x,0),22,false));
+            change+=Math.Abs(ca.R-cb.R)+Math.Abs(ca.G-cb.G)+Math.Abs(ca.B-cb.B);
         }
+        double mean = change/a.Width;
+        Console.WriteLine("INFO " + palette + " native frame 2-second RGB movement=" + mean.ToString("F2"));
+        Assert(mean >= 23, "Native frame motion too faint: " + mean.ToString("F2"));
     }
 
     private static TabPage Page(Control control)
@@ -96,6 +81,7 @@ internal static class VividThemeRegression
                 change += Math.Abs(a.G-b.G);
             }
             Assert(maximum-minimum > 150 && change / (first.Width*first.Height) > 25, "Gradient lacks depth or movement.");
+            Directory.CreateDirectory(Path.Combine(AppDomain.CurrentDomain.BaseDirectory, "appearance-visuals"));
             first.Save(Path.Combine(AppDomain.CurrentDomain.BaseDirectory, "appearance-visuals", "single-gradient.png"));
         }
         using (var owner = new Form { Bounds = new Rectangle(-18000, -18000, 320, 200) })
@@ -106,10 +92,11 @@ internal static class VividThemeRegression
                 var theme = new ThemePreferences { Palette = palette };
                 manager.Configure(new SurfaceAppearanceState(theme, new ExplorerAppearanceSettings(), Color.Empty, true)); manager.Tick();
                 var layers = (Dictionary<IntPtr,TintSurface>)typeof(AppearanceSurfaces).GetField("surfaces",BindingFlags.NonPublic|BindingFlags.Instance).GetValue(manager);
-                Assert(layers.Count == 0, "Gradient invented a color before sampling.");
+                Assert(manager.Frames.Count==0 && layers.Count == 0, "Gradient invented a color before sampling.");
                 manager.Configure(new SurfaceAppearanceState(theme, new ExplorerAppearanceSettings(), accent, true)); manager.Tick();
-                Assert(layers.Count == 1 && layers[owner.Handle].Field != null, "Gradient did not reach production rendering.");
-                Assert(Math.Abs(layers[owner.Handle].Field.GetPixel(20,20).GetHue()-accent.GetHue()) < 3, "Renderer discarded sampled hue.");
+                Assert(layers.Count==0 && manager.Frames[owner.Handle].Applied,"Gradient did not reach the native frame.");
+                var actual = ColorTranslator.FromWin32(manager.Frames[owner.Handle].CaptionColor);
+                Assert(Math.Abs(actual.GetHue()-accent.GetHue())<6,"Native frame discarded sampled hue.");
             }
         }
     }

@@ -91,24 +91,23 @@ internal static class SurfaceMotionRegression
                 manager.Configure(new SurfaceAppearanceState(new ThemePreferences { Palette = ThemePalette.Spectrum }, new ExplorerAppearanceSettings(), Color.Teal, true));
                 manager.Tick(); Pump(80);
                 var layers = (Dictionary<IntPtr,TintSurface>)typeof(AppearanceSurfaces).GetField("surfaces", BindingFlags.Instance | BindingFlags.NonPublic).GetValue(manager);
-                var surface = layers[owner.Handle];
-                Assert(surface.Visible, "Missing initial color layer");
+                var frame = manager.Frames[owner.Handle];
+                Assert(frame.Applied && layers.Count == 0, "Missing native frame");
                 NotifyWinEvent(0xA, other.Handle, 0, 0); Pump(20);
-                Assert(surface.Visible, "Unrelated window drag hid this window");
+                Assert(frame.Current, "Other drag cleared a frame");
                 NotifyWinEvent(0xA, owner.Handle, 0, 0); Pump(25);
-                Assert(!surface.Visible, "Old-position color frame remains visible after drag starts");
-                for (int i = 0; i < 8; i++)
+                int first = frame.CaptionColor;
+                for (int i = 0; i < 12; i++)
                 {
-                    owner.Left += 30; owner.Width += 4; manager.Tick(); Pump(8);
-                    Assert(!surface.Visible, "Animation repainted a detached frame during drag");
+                    owner.Left += 30; owner.Width += 4; manager.Tick(); Pump(35);
+                    Assert(frame.Current && layers.Count == 0, "Drag recreated foreground or lost frame");
                 }
+                Assert(frame.CaptionColor != first, "Drag stopped the animation");
                 NotifyWinEvent(0xB, owner.Handle, 0, 0); Pump(160);
-                Rectangle bounds; SurfaceWindows.TryBounds(owner.Handle, out bounds);
-                Assert(surface.Visible && surface.Bounds == bounds, "Color failed to resume at final owner geometry: visible=" + surface.Visible +
-                    "; moving=" + surface.Moving + "; layer=" + surface.Bounds + "; owner=" + bounds);
+                Assert(manager.Frames[owner.Handle] == frame && frame.Current, "Release replaced frame");
                 manager.Configure(new SurfaceAppearanceState(new ThemePreferences(), new ExplorerAppearanceSettings(), Color.Teal, false)); manager.Tick();
                 NotifyWinEvent(0xA, owner.Handle, 0, 0); NotifyWinEvent(0xB, owner.Handle, 0, 0); Pump(80);
-                Assert(layers.Count == 0, "Late native event resurrected paused color layers");
+                Assert(manager.Frames.Count == 0 && !frame.Current && layers.Count == 0, "Late native event resurrected paused color layers");
             }
         }
     }

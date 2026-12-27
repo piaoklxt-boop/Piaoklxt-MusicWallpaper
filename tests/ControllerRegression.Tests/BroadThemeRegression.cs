@@ -35,7 +35,7 @@ internal static class BroadThemeRegression
     {
         run("readability Explorer attached header and navigation protect glyph contrast", ExplorerReadability);
         run("readability document, taskbar and general layers protect glyph contrast", LayerReadability);
-        foreach (var kind in new[] { SurfaceKind.Explorer, SurfaceKind.Taskbar })
+        foreach (var kind in new[] { SurfaceKind.Explorer, SurfaceKind.Taskbar, SurfaceKind.Application, SurfaceKind.Word, SurfaceKind.Excel, SurfaceKind.PowerPoint })
             run("native background never covers text or icons on " + kind, () => BackgroundOnly(kind));
         run("broad theme light and dark persist with independent application switches", Settings);
         run("broad theme reaches all surface kinds and clears stale animation", Surfaces);
@@ -70,14 +70,7 @@ internal static class BroadThemeRegression
         }
         finally {File.Delete(path);}
     }
-    [DllImport("user32")] private static extern bool GetLayeredWindowAttributes(IntPtr window, out uint key, out byte alpha, out uint flags);
-
-    private static void CheckContrast(IntPtr window, string name, int limit)
-    {
-        Assert(GetLayeredWindowAttributes(window, out _, out byte alpha, out uint flags) && (flags & 2)!=0, name+" missing layered alpha");
-        Console.WriteLine("INFO "+name+" alpha="+alpha);
-        Assert(alpha>0 && alpha<=limit, name+" washes out text, alpha="+alpha);
-    }
+    [DllImport("user32.dll", CharSet=CharSet.Unicode)] private static extern IntPtr GetProp(IntPtr h, string key);
 
     private static void BackgroundOnly(SurfaceKind kind)
     {
@@ -121,21 +114,23 @@ internal static class BroadThemeRegression
     {
         using var owner = new Fixture();
         owner.Show(); Pump(10);
-        using var region = new Region(new Rectangle(Point.Empty,owner.Size));
-        using var field = ThemePaletteColors.CreateField(ThemePalette.Warm,0);
         foreach (var kind in new[]{SurfaceKind.Application,SurfaceKind.Word,SurfaceKind.Excel,SurfaceKind.PowerPoint})
-        using (var layer = new TintSurface(owner.Handle,(uint)Process.GetCurrentProcess().Id,kind))
         {
-            const int max = 45;
-            layer.Present(owner.Bounds,region,max,null,Color.White);
-            CheckContrast(layer.Handle,kind+" solid",31);
-            double high = layer.Opacity;
-            layer.Present(owner.Bounds,region,9,null,Color.White);
-            Assert(layer.Opacity>0 && layer.Opacity<high && layer.Opacity<.05, "Low strength ignored");
-            layer.Present(owner.Bounds,region,max,field,Color.White);
-            CheckContrast(layer.Handle,kind+" moving",39);
-            layer.Present(owner.Bounds,region,0,field,Color.White);
-            Assert(!layer.Visible,"Disabled layer remained visible");
+            bool rejected = false;
+            try { using var bad = new TintSurface(owner.Handle,(uint)Process.GetCurrentProcess().Id,kind); }
+            catch (ArgumentException) { rejected = true; }
+            Assert(rejected, kind + " allows a foreground layer");
+            using var manager = new AppearanceSurfaces((h,s)=>h==owner.Handle ? kind : SurfaceKind.None);
+            var theme = new ThemePreferences { OfficeTint=45, GeneralTint=45 };
+            manager.Configure(new SurfaceAppearanceState(theme,new ExplorerAppearanceSettings(),Color.Blue,true)); manager.Tick();
+            var frame = manager.Frames[owner.Handle];
+            int high = frame.CaptionColor;
+            theme.OfficeTint=theme.GeneralTint=9;
+            manager.Configure(new SurfaceAppearanceState(theme,new ExplorerAppearanceSettings(),Color.Blue,true)); manager.Tick();
+            Assert(frame.Applied && high != frame.CaptionColor && Layers(manager).Count==0, "Strength lost or foreground returned");
+            theme.OfficeTint=theme.GeneralTint=0;
+            manager.Configure(new SurfaceAppearanceState(theme,new ExplorerAppearanceSettings(),Color.Blue,true)); manager.Tick();
+            Assert(!frame.Current && manager.Frames.Count==0,"Zero strength retained colors");
         }
     }
 
@@ -153,17 +148,18 @@ internal static class BroadThemeRegression
                 {
                     var theme=new ThemePreferences{Palette=ThemePalette.Spectrum,Tone=tone};
                     manager.Configure(new SurfaceAppearanceState(theme,new ExplorerAppearanceSettings {TaskbarAcrylic=false},Color.Teal,true)); manager.Tick();
-                    var layer=Layers(manager)[owner.Handle];
-                    bool visible = layer.Visible;
-                    Assert(visible && layer.Field!=null, "Missing flowing layer for "+kind);
-                    double brightness=0; foreach(int x in new[]{8,24,40,56}) foreach(int y in new[]{8,20,32}) brightness+=layer.Field.GetPixel(x,y).GetBrightness();
+                    var frame=manager.Frames[owner.Handle];
+                    Assert(frame.Applied && Layers(manager).Count==0,"Missing native frame for "+kind);
+                    double brightness=ColorTranslator.FromWin32(frame.CaptionColor).GetBrightness() +
+                        ColorTranslator.FromWin32(frame.BorderColor).GetBrightness();
                     if(tone==ThemeTone.Light)light=brightness;else dark=brightness;
                 }
-                Assert(light-dark>3, "Light and dark look identical for "+kind);
+                Assert(light>dark, "Light and dark look identical for "+kind);
                 manager.Configure(new SurfaceAppearanceState(new ThemePreferences{Palette=ThemePalette.Artwork,Tone=ThemeTone.Light},new ExplorerAppearanceSettings(),Color.Teal,true)); manager.Tick();
-                var solid=Layers(manager)[owner.Handle];
-                Color painted = solid.BackColor;
-                Assert(solid.Field==null && painted.ToArgb()==ThemePaletteColors.ApplyTone(Color.Teal,ThemeTone.Light).ToArgb(), "Old animation survived solid theme on "+kind);
+                var solid=manager.Frames[owner.Handle];
+                var expected=ThemePaletteColors.ApplyTone(Color.Teal,ThemeTone.Light);
+                Assert(solid.CaptionColor==solid.BorderColor && (solid.CaptionColor==ApplicationFrame.Blend(expected,22,false) ||
+                    solid.CaptionColor==ApplicationFrame.Blend(expected,22,true)), "Old animation survived solid theme on "+kind);
             }
         }
     }
@@ -183,8 +179,8 @@ internal static class BroadThemeRegression
                 Assert(SurfaceWindows.Identify(hwnd,state)==SurfaceKind.Application,"Ordinary external window not discovered");
                 using(var manager=new AppearanceSurfaces((h,s)=>h==hwnd?SurfaceWindows.Identify(h,s):SurfaceKind.None))
                 {
-                    manager.Configure(state);manager.Tick();Assert(Layers(manager).Count==1,"General app did not receive a display layer");
-                    theme.GeneralApps=false;manager.Configure(new SurfaceAppearanceState(theme,new ExplorerAppearanceSettings(),Color.Teal,true));manager.Tick();Assert(Layers(manager).Count==0,"Disabled general apps retained color");
+                    manager.Configure(state);manager.Tick();Assert(Layers(manager).Count==0 && manager.Frames[hwnd].Applied,"General app did not receive a native frame");
+                    theme.GeneralApps=false;manager.Configure(new SurfaceAppearanceState(theme,new ExplorerAppearanceSettings(),Color.Teal,true));manager.Tick();Assert(manager.Frames.Count==0 && Layers(manager).Count==0,"Disabled general apps retained color");
                 }
                 long style=Native.GetWindowLongPtr(hwnd,-20).ToInt64();Native.SetWindowLongPtr(hwnd,-20,new IntPtr(style|0x80));
                 Assert(SurfaceWindows.Identify(hwnd,state)==SurfaceKind.None,"Tool window was tinted as an application");
@@ -205,14 +201,18 @@ internal static class BroadThemeRegression
         {
             using(var owner=new Fixture())
             {
-                owner.Show();Pump(2200);var layer=InstalledLayer(pid,owner.Handle);
-                Assert(layer!=IntPtr.Zero && Native.IsWindowVisible(layer),"Installed app did not tint ordinary fixture");
-                NotifyWinEvent(0xA,owner.Handle,0,0);Pump(40);Assert(!Native.IsWindowVisible(layer),"Installed drag left stale frame");
-                for(int i=0;i<12;i++){owner.Left+=18;owner.Width+=2;Pump(18);Assert(!Native.IsWindowVisible(layer),"Installed animation reappeared during drag");}
+                owner.Show();Pump(2200);
+                IntPtr marker=GetProp(owner.Handle,"Piaoklxt.MusicWallpaper.Frame.v1");
+                Assert(marker!=IntPtr.Zero,"No installed frame marker");
+                NotifyWinEvent(0xA,owner.Handle,0,0);Pump(40);
+                for(int i=0;i<12;i++)
+                {
+                    owner.Left+=18;owner.Width+=2;Pump(40);
+                    Assert(InstalledLayer(pid,owner.Handle)==IntPtr.Zero && GetProp(owner.Handle,"Piaoklxt.MusicWallpaper.Frame.v1")==marker,"Frame lost or overlaid during drag");
+                }
                 NotifyWinEvent(0xB,owner.Handle,0,0);Pump(200);
-                Rectangle actual;SurfaceWindows.TryBounds(owner.Handle,out actual);Native.RECT r;Native.GetWindowRect(layer,out r);
-                Assert(Native.IsWindowVisible(layer)&&actual==Rectangle.FromLTRB(r.Left,r.Top,r.Right,r.Bottom),"Installed color did not recover at final position");
-                Console.WriteLine("PASS installed ordinary-app coverage, drag suppression, resized geometry and resume");
+                Assert(InstalledLayer(pid,owner.Handle)==IntPtr.Zero && GetProp(owner.Handle,"Piaoklxt.MusicWallpaper.Frame.v1")==marker,"Release lost frame");
+                Console.WriteLine("PASS installed ordinary app frame, drag, resize and release");
             }
             return 0;
         }

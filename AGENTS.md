@@ -43,5 +43,5 @@ Before changing input routing, popup behavior, accessibility caching, hook recov
 | --- | --- |
 | Keep the exact Windows accent separate from light and dark text variants. | ThemeRegistry.MakePalette and RenderingConflictRegression.AccentText read back the production registry writer in an isolated key. |
 | Route Explorer and taskbar colors exclusively to native backgrounds, including during moves, pause and fallback. | ShellBackground, TintSurface constructor, BroadThemeRegression.BackgroundOnly, SurfaceMotionRegression and scripts/build-explorer-styler.ps1. |
-| Limit foreground tint while preserving visible movement on document and application windows. | SurfaceOpacity.Resolve, BroadThemeRegression.LayerReadability and VividThemeRegression.VisibleMotion. |
+| Use native captions and borders for applications and Office. Never tint the client area or modify documents. | ApplicationFrame, TintSurface constructor, BroadThemeRegression.LayerReadability and VividThemeRegression.VisibleMotion. |
 | An invalidated snapshot may still be inside a native provider. Drain accessibility work only at process exit. | AccessibilityWork.Current.Shutdown, controller Main and ControllerRegression.Tests.Program.ShutdownReads. |

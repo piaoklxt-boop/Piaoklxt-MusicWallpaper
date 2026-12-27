@@ -36,7 +36,6 @@ internal sealed class ThemePreferences
     public bool Excel = true;
     public bool PowerPoint = true;
     public bool OfficeInterface = true;
-    public bool OfficeContent = true;
     public int OfficeTint = 22;
 
     public static ThemePreferences Load(string path)
@@ -63,7 +62,6 @@ internal sealed class ThemePreferences
         value.Excel = AppearanceIni.ReadInt(text, "Excel", 1, 0, 1) == 1;
         value.PowerPoint = AppearanceIni.ReadInt(text, "PowerPoint", 1, 0, 1) == 1;
         value.OfficeInterface = AppearanceIni.ReadInt(text, "OfficeInterface", 1, 0, 1) == 1;
-        value.OfficeContent = AppearanceIni.ReadInt(text, "OfficeContent", 1, 0, 1) == 1;
         value.OfficeTint = AppearanceIni.ReadInt(text, "OfficeTint", 22, 0, 45);
         return value;
     }
@@ -74,7 +72,7 @@ internal sealed class ThemePreferences
             "\nColorizeShell=" + (ColorizeShell ? 1 : 0) + "\nDarkApps=" + (DarkApps ? 1 : 0) +
             "\nPlaybackKeys=" + (PlaybackKeys ? 1 : 0) + "\nColorSource=" + (int)ColorSource + "\nPalette=" + (int)Palette + "\nWord=" + (Word ? 1 : 0) + "\nExcel=" + (Excel ? 1 : 0) +
             "\nPowerPoint=" + (PowerPoint ? 1 : 0) + "\nOfficeInterface=" + (OfficeInterface ? 1 : 0) +
-            "\nOfficeContent=" + (OfficeContent ? 1 : 0) + "\nOfficeTint=" + Math.Max(0, Math.Min(45, OfficeTint)) +
+            "\nOfficeContent=0\nOfficeTint=" + Math.Max(0, Math.Min(45, OfficeTint)) +
             "\nTone=" + (int)Tone + "\nGeneralApps=" + (GeneralApps ? 1 : 0) + "\nGeneralTint=" + Math.Max(0, Math.Min(45, GeneralTint)) +
             "\nLyricsOnly=" + (LyricsOnly ? 1 : 0) + "\nQQMusic=" + (QQMusic ? 1 : 0) + "\nQQMusicTint=" + Math.Max(0, Math.Min(45, QQMusicTint)) +
             "\nTaskbarColors=" + (TaskbarColors ? 1 : 0) + "\n";

@@ -13,8 +13,7 @@ internal sealed class ControlPanelForm : Form
     private readonly CheckBox word = Check("Word", "Word");
     private readonly CheckBox excel = Check("Excel", "Excel");
     private readonly CheckBox powerpoint = Check("PowerPoint", "PowerPoint");
-    private readonly CheckBox officeInterface = Check("OfficeInterface", "渲染界面区域（标题栏、功能区及侧栏）");
-    private readonly CheckBox officeContent = Check("OfficeContent", "渲染内容区域（正文纸张、单元格及幻灯片）");
+    private readonly CheckBox officeInterface = Check("OfficeInterface", "为系统标题栏背景和边框配色");
     private readonly TrackBar officeTint = Slider("OfficeTint", 0, 45);
     private readonly CheckBox explorerEnabled = Check("ExplorerEnabled", "启用文件资源管理器外观");
     private readonly CheckBox folderSizes = Check("FolderSizes", "在“大小”列显示文件夹大小");
@@ -27,7 +26,7 @@ internal sealed class ControlPanelForm : Form
     private readonly ComboBox colorSource = new ComboBox { Name = "ThemeColorSource", DropDownStyle = ComboBoxStyle.DropDownList, Dock = DockStyle.Top };
     private readonly ComboBox palette = new ComboBox { Name = "ThemePalette", DropDownStyle = ComboBoxStyle.DropDownList, Dock = DockStyle.Top };
     private readonly ComboBox tone = new ComboBox { Name = "ThemeTone", DropDownStyle = ComboBoxStyle.DropDownList, Dock = DockStyle.Top };
-    private readonly CheckBox general = Check("GeneralApps", "其他普通应用窗口使用主题效果");
+    private readonly CheckBox general = Check("GeneralApps", "为普通应用的系统标题栏背景和边框配色");
     private readonly TrackBar generalTint = Slider("GeneralTint", 0, 45);
     private readonly CheckBox qqMusic = Check("QQMusic", "QQ 音乐跟随统一主题配色");
     private readonly CheckBox playbackKeys = Check("PlaybackKeys", "启用全局播放快捷键");
@@ -128,9 +127,9 @@ internal sealed class ControlPanelForm : Form
         Add(qqPage.Item2, Hint("开启后，主页、歌单与设置页保留原皮肤。此范围同时用于普通窗口和桌面壁纸。"));
         var g = generalPage.Item2;
         Add(g, general);
-        Add(g, Hint("默认覆盖浏览器、编辑器等普通应用主窗口，使用相同的单色、渐变或炫彩及浅色／深色效果。"));
+        Add(g, Hint("单色、渐变和炫彩跟随统一主题。标题栏和边框各显示一种颜色。"));
         Add(g, SliderRow("颜色强度", generalTint, "%"));
-        Add(g, Hint("自动限制文字上方的颜色浓度。桌面、菜单和工具提示保持原样。播放器、Office、资源管理器和任务栏分别设置。"));
+        Add(g, Hint("自绘标题栏可能仅显示边框颜色。窗口内容、图标和文字保持原样。"));
         var o = officePage.Item2;
         Add(o, Hint("使用“主题配色”页选择的颜色；在这里决定应用与区域。"));
         Add(o, Section("启用应用"));
@@ -138,10 +137,10 @@ internal sealed class ControlPanelForm : Form
         foreach (var app in new[] { word, excel, powerpoint }) { app.Margin = new Padding(0, 5, 28, 5); officeApps.Controls.Add(app); }
         Add(o, officeApps);
         Add(o, Section("渲染范围"));
-        Add(o, officeInterface); Add(o, officeContent);
+        Add(o, officeInterface);
         Add(o, Section("显示强度"));
         Add(o, SliderRow("颜色强度", officeTint, "%"));
-        Add(o, Hint("自动限制文字上方的颜色浓度。文件、打印和导出的原色不变。"));
+        Add(o, Hint("自绘区域保留原色。纸张、单元格和幻灯片不叠色，不修改文档。"));
         var e = explorerPage.Item2;
         Add(e, explorerEnabled);
         Add(e, Section("亚克力区域"));
@@ -209,7 +208,7 @@ internal sealed class ControlPanelForm : Form
         Controls.Add(root);
         AcceptButton = apply;
         CancelButton = close;
-        foreach (var c in new[] { follow, shell, brightness, dark, explorerEnabled, sidebar, files, taskbar, extendBottom, word, excel, powerpoint, officeInterface, officeContent, general, taskbarColors, folderSizes, qqMusic, lyricsOnly, playbackKeys }) c.CheckedChanged += delegate { MarkDirty(); };
+        foreach (var c in new[] { follow, shell, brightness, dark, explorerEnabled, sidebar, files, taskbar, extendBottom, word, excel, powerpoint, officeInterface, general, taskbarColors, folderSizes, qqMusic, lyricsOnly, playbackKeys }) c.CheckedChanged += delegate { MarkDirty(); };
         foreach (var c in new[] { transparency, gray, headerTint, taskbarTransparency, edgeDepth, officeTint, generalTint, qqMusicTint }) c.ValueChanged += delegate { MarkDirty(); };
         palette.SelectedIndexChanged += delegate { UpdateAvailability(); UpdatePreview(); MarkDirty(); };
         colorSource.SelectedIndexChanged += delegate { UpdatePreview(); MarkDirty(); };
@@ -341,7 +340,7 @@ internal sealed class ControlPanelForm : Form
         lyricsOnly.Checked = theme.LyricsOnly; qqMusic.Checked = theme.QQMusic; qqMusicTint.Value = theme.QQMusicTint;
         UpdatePreview();
         word.Checked = theme.Word; excel.Checked = theme.Excel; powerpoint.Checked = theme.PowerPoint;
-        officeInterface.Checked = theme.OfficeInterface; officeContent.Checked = theme.OfficeContent;
+        officeInterface.Checked = theme.OfficeInterface;
         officeTint.Value = theme.OfficeTint;
         taskbar.Checked = explorer.TaskbarAcrylic; taskbarTransparency.Value = explorer.TaskbarTransparency;
         extendBottom.Checked = explorer.ExtendBottom; edgeDepth.Value = explorer.EdgeDepth;
@@ -362,8 +361,8 @@ internal sealed class ControlPanelForm : Form
         generalTint.Enabled = follow.Checked && general.Checked;
         qqMusic.Enabled = follow.Checked;
         lyricsOnly.Enabled = qqMusicTint.Enabled = follow.Checked && qqMusic.Checked;
-        word.Enabled = excel.Enabled = powerpoint.Enabled = officeInterface.Enabled = officeContent.Enabled = follow.Checked;
-        officeTint.Enabled = follow.Checked && (officeInterface.Checked || officeContent.Checked);
+        word.Enabled = excel.Enabled = powerpoint.Enabled = officeInterface.Enabled = follow.Checked;
+        officeTint.Enabled = follow.Checked && officeInterface.Checked;
         taskbarTransparency.Enabled = taskbar.Checked || (follow.Checked && taskbarColors.Checked); edgeDepth.Enabled = extendBottom.Checked;
         dark.Enabled = follow.Checked && !brightness.Checked;
         transparency.Enabled = gray.Enabled = sidebar.Enabled = files.Enabled = header.Enabled = explorerEnabled.Checked;
@@ -399,7 +398,7 @@ internal sealed class ControlPanelForm : Form
             ";taskbar=" + taskbar.Checked + ";taskbarTransparency=" + taskbarTransparency.Value + ";edge=" + extendBottom.Checked + ";depth=" + edgeDepth.Value;
     }
     internal ExplorerAppearanceSettings ReadExplorer() { return new ExplorerAppearanceSettings { FolderSizes = folderSizes.Checked, Enabled = explorerEnabled.Checked, Transparency = transparency.Value, TintGray = gray.Value, SidebarAcrylic = sidebar.Checked, FileAreaAcrylic = files.Checked, HeaderStyle = (ExplorerHeaderStyle)header.SelectedIndex, HeaderTint = headerTint.Value, TaskbarAcrylic = taskbar.Checked, TaskbarTransparency = taskbarTransparency.Value, ExtendBottom = extendBottom.Checked, EdgeDepth = edgeDepth.Value }; }
-    internal ThemePreferences ReadTheme() { return new ThemePreferences { Enabled = follow.Checked, ColorizeShell = shell.Checked, MatchBrightness = brightness.Checked, DarkApps = dark.Checked, Palette = (ThemePalette)palette.SelectedIndex, ColorSource = (ThemeColorSource)colorSource.SelectedIndex, Tone = (ThemeTone)tone.SelectedIndex, GeneralApps = general.Checked, GeneralTint = generalTint.Value, QQMusic = qqMusic.Checked, LyricsOnly = lyricsOnly.Checked, PlaybackKeys = playbackKeys.Checked, Shortcuts = ReadShortcuts(), QQMusicTint = qqMusicTint.Value, TaskbarColors = taskbarColors.Checked, Word = word.Checked, Excel = excel.Checked, PowerPoint = powerpoint.Checked, OfficeInterface = officeInterface.Checked, OfficeContent = officeContent.Checked, OfficeTint = officeTint.Value }; }
+    internal ThemePreferences ReadTheme() { return new ThemePreferences { Enabled = follow.Checked, ColorizeShell = shell.Checked, MatchBrightness = brightness.Checked, DarkApps = dark.Checked, Palette = (ThemePalette)palette.SelectedIndex, ColorSource = (ThemeColorSource)colorSource.SelectedIndex, Tone = (ThemeTone)tone.SelectedIndex, GeneralApps = general.Checked, GeneralTint = generalTint.Value, QQMusic = qqMusic.Checked, LyricsOnly = lyricsOnly.Checked, PlaybackKeys = playbackKeys.Checked, Shortcuts = ReadShortcuts(), QQMusicTint = qqMusicTint.Value, TaskbarColors = taskbarColors.Checked, Word = word.Checked, Excel = excel.Checked, PowerPoint = powerpoint.Checked, OfficeInterface = officeInterface.Checked, OfficeTint = officeTint.Value }; }
     private void Apply()
     {
         if (applying || ApplyRequested == null) return;
