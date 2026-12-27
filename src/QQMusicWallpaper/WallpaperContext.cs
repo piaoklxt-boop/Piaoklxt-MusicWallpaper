@@ -581,6 +581,7 @@ internal sealed partial class WallpaperContext : ApplicationContext
                 completed(result);
             }));
             OperationLog.Record(OperationKind.SettingsApply, "runtime-queued");
+            explorer.TaskbarBackground = theme.Enabled && theme.TaskbarColors;
             explorerThemeRuntime.ApplyAsync(explorer, error =>
             {
                 OperationLog.Record(OperationKind.SettingsApply, error == null ? "runtime-completed" : "runtime-failed");

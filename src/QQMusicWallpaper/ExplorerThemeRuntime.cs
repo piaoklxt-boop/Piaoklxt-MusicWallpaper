@@ -47,7 +47,13 @@ internal sealed class ExplorerThemeRuntime : IDisposable
             lock (runtimeLock)
             {
                 if (disposed != 0) return;
-                try { ApplyCore(ExplorerAppearanceSettings.Load(settingsPath), false); }
+                try
+                {
+                    var appearance = ExplorerAppearanceSettings.Load(settingsPath);
+                    var theme = ThemePreferences.Load(Path.Combine(AppPaths.ThemeDirectory, "theme-sync.ini"));
+                    appearance.TaskbarBackground = theme.Enabled && theme.TaskbarColors;
+                    ApplyCore(appearance, false);
+                }
                 catch (Exception ex) { RuntimeLog.Write("Explorer theme runtime startup failed: " + ex.Message); }
             }
         });
@@ -99,7 +105,8 @@ internal sealed class ExplorerThemeRuntime : IDisposable
             // unload every extension or briefly overwrite preferences with defaults.
             if (!wasRunning) CopyTree(Path.Combine(runtimeDirectory, "Seed"), dataDirectory);
             EnsureModuleLibrary(FolderSizeLibrary);
-            EnsureModuleLibrary("windows-11-file-explorer-styler_1.7_piaoklxt14.dll");
+            EnsureModuleLibrary("windows-11-file-explorer-styler_1.7_piaoklxt15.dll");
+            EnsureModuleLibrary("windows-11-taskbar-styler_1.11_piaoklxt1.dll");
             explorerChanged = WriteModuleConfiguration(active, appearance, false);
             taskbarChanged = WriteModuleConfiguration(taskbarActive, appearance, true);
             folderChanged = WriteFolderSizeConfiguration(folderActive, appearance);
@@ -182,7 +189,7 @@ internal sealed class ExplorerThemeRuntime : IDisposable
         string seed = Path.Combine(runtimeDirectory, "Seed/Engine/Mods/" + Path.GetFileName(path));
         if (!File.Exists(seed))
         {
-            if (taskbar && !appearance.TaskbarAcrylic) return false;
+            if (taskbar && !appearance.TaskbarAcrylic && !appearance.TaskbarBackground) return false;
             throw new InvalidOperationException("缺少外观模块配置，请使用完整安装包。");
         }
         string old = File.Exists(path) ? File.ReadAllText(path) : null;
@@ -248,7 +255,7 @@ internal sealed class ExplorerThemeRuntime : IDisposable
         if (File.Exists(taskbarSeed))
             AppearanceIni.WriteAtomic(Path.Combine(destination, taskbarRelative),
                 appearance.CreateTaskbarConfiguration(File.ReadAllText(taskbarSeed)), System.Text.Encoding.Unicode);
-        else if (appearance.TaskbarAcrylic) throw new InvalidOperationException("缺少任务栏外观组件，请使用完整安装包。");
+        else if (appearance.TaskbarAcrylic || appearance.TaskbarBackground) throw new InvalidOperationException("缺少任务栏外观组件，请使用完整安装包。");
         string folderSeed = Path.Combine(seed, "Engine/Mods", FolderSizeModule);
         if (File.Exists(folderSeed)) AppearanceIni.WriteAtomic(Path.Combine(destination, "Engine/Mods", FolderSizeModule),
             AppearanceIni.Set(File.ReadAllText(folderSeed), "enabled", appearance.FolderSizes ? "1" : "0"), System.Text.Encoding.Unicode);

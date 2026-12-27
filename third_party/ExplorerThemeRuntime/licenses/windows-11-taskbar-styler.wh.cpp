@@ -2,7 +2,7 @@
 // @id              windows-11-taskbar-styler
 // @name            Windows 11 Taskbar Styler
 // @description     Customize the taskbar with themes contributed by others or create your own
-// @version         1.11.1
+// @version         1.11-piaoklxt.1.1
 // @author          m417z
 // @github          https://github.com/m417z
 // @twitter         https://twitter.com/m417z
@@ -13075,6 +13075,8 @@ typedef enum MY_D2D1_GAUSSIANBLUR_OPTIMIZATION
 
 ////////////////////////////////////////////////////////////////////////////////
 // XamlBlurBrush.h
+#include "qmw-background.hpp"
+
 class XamlBlurBrush : public Media::XamlCompositionBrushBaseT<XamlBlurBrush>
 {
 public:
@@ -13090,11 +13092,13 @@ public:
                   std::optional<winrt::Windows::UI::Color> fallbackColor,
                   winrt::hstring fallbackThemeResourceKey);
     ~XamlBlurBrush();
+    void UpdateBackground(bool force);
 
     void OnConnected();
     void OnDisconnected();
 
 private:
+    qmw::Palette m_background;
     void RefreshThemeTint();
     void RefreshFallbackColor();
     bool ShouldUseFallback() const;
@@ -14172,6 +14176,7 @@ void CALLBACK XamlBlurBrush::OnEnergySaverRegistryChanged(PVOID context,
 
 XamlBlurBrush::~XamlBlurBrush()
 {
+    m_background.stop();
     // Tear down the registry watch first so no more callbacks can fire while
     // we close the underlying handles.
     if (m_regWaitHandle)
@@ -14238,6 +14243,19 @@ XamlBlurBrush::~XamlBlurBrush()
     }
 }
 
+void XamlBlurBrush::UpdateBackground(bool force)
+{
+    qmw::Frame frame;
+    if(!m_background.read(frame,force)) return;
+    const bool active=frame.enabled(2);
+    for(int i=0;i<5;i++) {
+        auto c=active ? frame.at(8+i,m_tint.A) : m_tint;
+        if(!active && m_blurAmount==0) c.A=0;
+        m_background.set(i,c);
+    }
+    if(active) m_background.applied(1,frame.words[10]);
+}
+
 void XamlBlurBrush::OnConnected()
 {
     if (!CompositionBrush())
@@ -14257,6 +14275,14 @@ wuc::CompositionBrush XamlBlurBrush::CreateFallbackBrush()
 
 wuc::CompositionBrush XamlBlurBrush::CreateEffectBrush()
 {
+    // The packaged rule targets only TaskbarBackground > BackgroundFill.
+    bool music = m_tintThemeResourceKey == L"SystemAccentColor" && m_tintOpacity.has_value();
+    wuc::CompositionLinearGradientBrush gradient{nullptr};
+    if(music) {
+        gradient=m_background.start(m_compositor,get_weak());
+        UpdateBackground(true);
+        if(m_blurAmount==0) return gradient;
+    }
     auto backdropBrush = m_compositor.CreateBackdropBrush();
 
     // Rec. 709 luma coefficients, used for saturation and luminosity.
@@ -14363,12 +14389,14 @@ wuc::CompositionBrush XamlBlurBrush::CreateEffectBrush()
     auto compositeEffect = winrt::make_self<CompositeEffect>();
     compositeEffect->Mode = D2D1_COMPOSITE_MODE_SOURCE_OVER;
     compositeEffect->Sources.push_back(topOfStack);
-    compositeEffect->Sources.push_back(*floodEffect);
+    if(music) compositeEffect->Sources.push_back(wuc::CompositionEffectSourceParameter(L"MusicColors"));
+    else compositeEffect->Sources.push_back(*floodEffect);
 
     auto factory = m_compositor.CreateEffectFactory(*compositeEffect);
     auto brush = factory.CreateBrush();
 
     brush.SetSourceParameter(L"backdrop", backdropBrush);
+    if(music) brush.SetSourceParameter(L"MusicColors",gradient);
 
     // Bind the noise brush if we created one.
     if (noiseBrush)
@@ -14381,6 +14409,7 @@ wuc::CompositionBrush XamlBlurBrush::CreateEffectBrush()
 
 void XamlBlurBrush::OnDisconnected()
 {
+    m_background.stop();
     if (const auto brush = CompositionBrush())
     {
         brush.Close();
@@ -14472,6 +14501,7 @@ bool XamlBlurBrush::ShouldUseFallback() const
 
 void XamlBlurBrush::RefreshBrush()
 {
+    m_background.stop();
     if (const auto brush = CompositionBrush())
     {
         brush.Close();

@@ -2,7 +2,7 @@
 // @id              windows-11-file-explorer-styler
 // @name            Windows 11 File Explorer Styler
 // @description     Customize the File Explorer with themes contributed by others or create your own
-// @version         1.7-piaoklxt.14
+// @version         1.7-piaoklxt.15
 // @author          m417z
 // @github          https://github.com/m417z
 // @twitter         https://twitter.com/m417z
@@ -3276,6 +3276,10 @@ winrt::Windows::UI::Color CompositeHeaderTint(winrt::Windows::UI::Color tint,
     return blend(lo);
 }
 
+#define QMW_EXPLORER
+#include "qmw-background.hpp"
+bool ApplyQmwAcrylic(const qmw::Frame& frame);
+
 class XamlBlurBrush : public Media::XamlCompositionBrushBaseT<XamlBlurBrush>
 {
 public:
@@ -3292,11 +3296,13 @@ public:
                   winrt::hstring fallbackThemeResourceKey,
                   bool opaqueBase);
     ~XamlBlurBrush();
+    void UpdateBackground(bool force);
 
     void OnConnected();
     void OnDisconnected();
 
 private:
+    qmw::Palette m_background;
     void RefreshThemeTint();
     void RefreshFallbackColor();
     bool ShouldUseFallback() const;
@@ -4387,6 +4393,7 @@ void CALLBACK XamlBlurBrush::OnEnergySaverRegistryChanged(PVOID context,
 
 XamlBlurBrush::~XamlBlurBrush()
 {
+    m_background.stop();
     // Tear down the registry watch first so no more callbacks can fire while
     // we close the underlying handles.
     if (m_regWaitHandle)
@@ -4466,12 +4473,30 @@ void XamlBlurBrush::OnConnected()
     }
 }
 
+void XamlBlurBrush::UpdateBackground(bool force)
+{
+    qmw::Frame frame;
+    if (!m_background.read(frame,force)) return;
+    auto element=m_weakProxyElement.get();
+    bool light=element && element.ActualTheme()==mux::ElementTheme::Light;
+    const bool active=frame.enabled(1);
+    for(int i=0;i<5;i++) {
+        auto tint=active ? frame.at(3+i,m_tint.A) : m_tint;
+        // Zero ARGB without a theme resource is the clear acrylic header.
+        bool clear=m_tintThemeResourceKey.empty() && m_tint.A==0;
+        auto color=clear ? m_tint : CompositeHeaderTint(tint,light);
+        m_background.set(i,color);
+        if(force && i==0 && !clear) PublishOpaqueHeaderColor(color);
+    }
+    if(active) m_background.applied(0,frame.words[5]);
+    if(ApplyQmwAcrylic(frame) && active) m_background.applied(2,frame.words[13]);
+}
+
 muc::CompositionBrush XamlBlurBrush::CreateHeaderBrush()
 {
-    auto element = m_weakProxyElement.get();
-    auto color = CompositeHeaderTint(m_tint, element && element.ActualTheme() == mux::ElementTheme::Light);
-    PublishOpaqueHeaderColor(color);
-    return m_compositor.CreateColorBrush(color);
+    auto brush=m_background.start(m_compositor,get_weak());
+    UpdateBackground(true);
+    return brush;
 }
 
 muc::CompositionBrush XamlBlurBrush::CreateFallbackBrush()
@@ -4609,6 +4634,7 @@ muc::CompositionBrush XamlBlurBrush::CreateEffectBrush()
 
 void XamlBlurBrush::OnDisconnected()
 {
+    m_background.stop();
     if (const auto brush = CompositionBrush())
     {
         brush.Close();
@@ -4700,6 +4726,7 @@ bool XamlBlurBrush::ShouldUseFallback() const
 
 void XamlBlurBrush::RefreshBrush()
 {
+    m_background.stop();
     if (const auto brush = CompositionBrush())
     {
         brush.Close();
@@ -11425,6 +11452,32 @@ struct ExplorerCompositionData { DWORD attribute; PVOID data; SIZE_T size; };
 using SetExplorerComposition_t = BOOL(WINAPI*)(HWND, ExplorerCompositionData*);
 auto SetExplorerComposition = reinterpret_cast<SetExplorerComposition_t>(
     GetProcAddress(GetModuleHandleW(L"user32.dll"), "SetWindowCompositionAttribute"));
+
+// Mix into the material instead of painting above text. DWM keeps the
+// same blur policy during moves. An opaque file view still masks this tint.
+unsigned QmwMaterialColor(unsigned gray, unsigned opacity, const qmw::Frame& frame) {
+    if(!frame.enabled(1)) return (opacity<<24)|(gray*0x010101u);
+    auto rgb=frame.at(13,255);
+    unsigned a=107*255 + 148*opacity;
+    auto mix=[&](unsigned v){return (v*107*255 + gray*148*opacity + a/2)/a;};
+    return (((a+127)/255)<<24) | RGB(mix(rgb.R),mix(rgb.G),mix(rgb.B));
+}
+
+bool ApplyQmwAcrylic(const qmw::Frame& frame) {
+    HWND h=g_entireWindowEffectWndForThread;
+    if(!h || !SetExplorerComposition || GetWindowThreadProcessId(h,nullptr)!=GetCurrentThreadId() ||
+       GetTargetWindowType(h)!=TargetWindowType::FileExplorer ||
+       GetEffectiveBackgroundTranslucentEffect()!=BackgroundTranslucentEffect::kBlur) return false;
+    static thread_local HWND lastWindow=nullptr;
+    static thread_local unsigned lastColor=0;
+    unsigned color=QmwMaterialColor(g_settings.acrylicGray,g_settings.acrylicOpacity,frame);
+    if(lastWindow==h && lastColor==color) return true;
+    ExplorerAccentPolicy policy{4,0,static_cast<int>(color),0};
+    ExplorerCompositionData data{19,&policy,sizeof(policy)};
+    if(!SetExplorerComposition(h,&data)) return false;
+    lastWindow=h;lastColor=color;
+    return true;
+}
 
 // Let DWM carry the configured material through the native move/size loop.
 void SetAccentBlurBehind(HWND hWnd, bool enable) {

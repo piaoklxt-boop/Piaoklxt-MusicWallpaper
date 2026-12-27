@@ -49,11 +49,13 @@ internal sealed class AppearanceSurfaces : IDisposable
     private readonly SurfaceMotionEvents motion;
     private readonly RendererTintChannel tint;
 
-    internal AppearanceSurfaces() : this(SurfaceWindows.Identify) { }
+    internal readonly ShellBackground Background;
+    internal AppearanceSurfaces() : this(SurfaceWindows.Identify, background: new ShellBackground(ShellBackground.Name)) { }
 
-    internal AppearanceSurfaces(Func<IntPtr, SurfaceAppearanceState, SurfaceKind> identify, RendererTintChannel tint = null, LyricsPageProbe lyricsPage = null)
+    internal AppearanceSurfaces(Func<IntPtr, SurfaceAppearanceState, SurfaceKind> identify, RendererTintChannel tint = null, LyricsPageProbe lyricsPage = null, ShellBackground background = null)
     {
         this.identify = identify;
+        Background = background ?? new ShellBackground();
         this.lyricsPage = lyricsPage ?? new LyricsPageProbe();
         this.tint = tint ?? RendererAppearance.Tint;
         motion = new SurfaceMotionEvents(OnMotion);
@@ -114,7 +116,7 @@ internal sealed class AppearanceSurfaces : IDisposable
             ? checkPage && current.NetEase?.Latest(lyricsWindow)?.IsLyrics == true
             : lyricsPage.Check(checkPage ? lyricsWindow : IntPtr.Zero);
         bool qqEnabled = current.QQWindowActive && (!scopeLyrics || lyricsVisible);
-        bool needsField = qqEnabled || surfaces.Count > qqSources;
+        bool needsField = qqEnabled || surfaces.Count > qqSources || ShellBackground.Targets(current) != 0;
         if (flowing && needsField)
         {
             Color end = current.Theme.Palette == ThemePalette.MonochromeGradient &&
@@ -129,6 +131,8 @@ internal sealed class AppearanceSurfaces : IDisposable
                 if (old != null) old.Dispose();
             }
         }
+        Color accent = ThemePaletteColors.ApplyTone(current.Accent, current.Theme.Tone);
+        Background.Publish(current, flowing ? field : null, accent);
         if (current.Active && qqEnabled && flowing) tint.ApplyField(field, current.Theme.QQMusicTint);
         else tint.Apply(QQMusicTint.Resolve(current.Theme, current.Accent, current.Active && qqEnabled));
         foreach (var pair in surfaces)
@@ -137,15 +141,12 @@ internal sealed class AppearanceSurfaces : IDisposable
             TintSurface surface = pair.Value;
             uint pid; Native.GetWindowThreadProcessId(hwnd, out pid);
             if (!Native.IsWindow(hwnd) || pid != surface.ProcessId) { remove.Add(hwnd); continue; }
-            if (surface.Moving && surface.MovingTint == null) { surface.Hide(); continue; }
+            if (surface.Moving) { surface.Hide(); continue; }
             Rectangle bounds;
             if (!Native.IsWindowVisible(hwnd) || Native.IsIconic(hwnd) || SurfaceWindows.IsCloaked(hwnd) ||
                 !SurfaceWindows.TryBounds(hwnd, out bounds) || bounds.Width < 2 || bounds.Height < 2 ||
                 (long)bounds.Width * bounds.Height > 16000000)
-            { surface.Hide(); surface.MovingTint?.Dispose(); continue; }
-            Color accent = ThemePaletteColors.ApplyTone(current.Accent, current.Theme.Tone);
-            surface.MovingTint?.Draw(hwnd, current.Explorer, flowing ? field : null, accent, seconds, surface.Moving);
-            if (surface.Moving) { surface.Hide(); continue; }
+            { surface.Hide(); continue; }
             Rectangle[] content = null;
             var kind = surface.Kind;
             if (kind != SurfaceKind.QQMusic && !generalColorAvailable) { surface.Hide(); continue; }
@@ -176,18 +177,6 @@ internal sealed class AppearanceSurfaces : IDisposable
                 using (var region = new Region(new Rectangle(Point.Empty, bounds.Size)))
                     surface.Present(bounds, region, current.Theme.GeneralTint, flowing ? field : null, accent);
             }
-            else
-            {
-                var attached = surface.MovingTint;
-                if (attached != null && !current.Explorer.FileAreaAcrylic &&
-                    !attached.NeedsHeaderFallback(current.Explorer) && !attached.NeedsSidebarFallback(current.Explorer))
-                { surface.Hide(); continue; }
-                using (Region region = SurfaceWindows.ShellRegion(hwnd, bounds, kind, current.Explorer, attached))
-                {
-                    strength = kind == SurfaceKind.Taskbar ? 100 - current.Explorer.TaskbarTransparency : 100;
-                    surface.Present(bounds, region, strength, flowing ? field : null, accent);
-                }
-            }
         }
         foreach (IntPtr hwnd in remove) { surfaces[hwnd].Dispose(); surfaces.Remove(hwnd); }
     }
@@ -214,7 +203,8 @@ internal sealed class AppearanceSurfaces : IDisposable
         {
             if (!Native.IsWindowVisible(hwnd) || Native.IsIconic(hwnd)) return true;
             SurfaceKind kind = identify(hwnd, current);
-            if (kind == SurfaceKind.None) return true;
+            // Native brush targets never enter the foreground surface map.
+            if (kind == SurfaceKind.None || kind == SurfaceKind.Explorer || kind == SurfaceKind.Taskbar) return true;
             if (!current.Active && kind != SurfaceKind.QQMusic) return true;
             wanted.Add(hwnd);
             if (!surfaces.ContainsKey(hwnd))
@@ -231,6 +221,7 @@ internal sealed class AppearanceSurfaces : IDisposable
 
     private void Clear()
     {
+        Background.Clear();
         lyricsPage.Check(IntPtr.Zero);
         tint.Apply(0);
         foreach (var value in surfaces.Values) value.Dispose();
@@ -263,7 +254,7 @@ internal sealed class AppearanceSurfaces : IDisposable
         // animation tick reconstructs masks from current owner geometry.
     }
 
-    public void Dispose() { motion.Dispose(); timer.Dispose(); Clear(); }
+    public void Dispose() { motion.Dispose(); timer.Dispose(); Clear(); Background.Dispose(); }
 }
 
 internal enum SurfaceKind { None, Word, Excel, PowerPoint, Explorer, Taskbar, Application, QQMusic }
@@ -398,31 +389,6 @@ internal static class SurfaceWindows
         return result.ToArray();
     }
 
-    internal static Region ShellRegion(IntPtr window, Rectangle bounds, SurfaceKind kind, ExplorerAppearanceSettings settings, ExplorerMovingTint attached)
-    {
-        var region = new Region(new Rectangle(Point.Empty, bounds.Size));
-        if (kind == SurfaceKind.Taskbar) return region;
-        region.MakeEmpty();
-        int contentTop = bounds.Bottom;
-        Native.EnumChildWindows(window, (hwnd, unused) =>
-        {
-            if (!Native.IsWindowVisible(hwnd)) return true;
-            string name = ClassName(hwnd);
-            bool file = name == "SHELLDLL_DefView", tree = name == "SysTreeView32";
-            if (!file && !tree) return true;
-            Native.RECT rect;
-            if (!Native.GetWindowRect(hwnd, out rect)) return true;
-            Rectangle value = Rectangle.Intersect(bounds, Rectangle.FromLTRB(rect.Left, rect.Top, rect.Right, rect.Bottom));
-            if (value.Width <= 0 || value.Height <= 0) return true;
-            contentTop = Math.Min(contentTop, value.Top);
-            if ((file && settings.FileAreaAcrylic) || (tree && attached.NeedsSidebarFallback(settings)))
-            { value.Offset(-bounds.X, -bounds.Y); region.Union(value); }
-            return true;
-        }, IntPtr.Zero);
-        if (contentTop < bounds.Bottom && attached.NeedsHeaderFallback(settings))
-            region.Union(new Rectangle(0, 0, bounds.Width, contentTop - bounds.Top));
-        return region;
-    }
 }
 
 // UIA calls may stall in an external provider. At most one outstanding scan is
@@ -511,14 +477,10 @@ internal sealed class OfficeContentProbe
 // compositing independent from this readability budget.
 internal static class SurfaceOpacity
 {
-    internal const byte ExplorerAlpha = 27;
-
     internal static double Resolve(SurfaceKind kind, int strength, bool field)
     {
         if (strength <= 0) return 0;
-        if (kind == SurfaceKind.Explorer) return ExplorerAlpha / 255d;
         if (kind == SurfaceKind.QQMusic) return Math.Min(45, strength) / 100d;
-        if (kind == SurfaceKind.Taskbar) return Math.Max(1d / 255, .12 * Math.Min(100, strength) / 100d);
         double t = Math.Min(45, strength) / 45d;
         // Flat washes reach 8% at the default setting. Preserve visible
         // motion at 22, then leave the upper slider range for fine tuning.
@@ -534,7 +496,6 @@ internal sealed class TintSurface : Form
     internal readonly SurfaceKind Kind;
     internal Bitmap Field;
     internal bool Moving;
-    internal readonly ExplorerMovingTint MovingTint;
     private Color accent;
     private Rectangle lastBounds;
     private Region lastRegion;
@@ -542,7 +503,8 @@ internal sealed class TintSurface : Form
     internal TintSurface(IntPtr target, uint pid, SurfaceKind kind)
     {
         Target = target; ProcessId = pid; Kind = kind;
-        if (kind == SurfaceKind.Explorer) MovingTint = new ExplorerMovingTint(this);
+        if (kind == SurfaceKind.Explorer || kind == SurfaceKind.Taskbar)
+            throw new ArgumentException("Use ShellBackground to color the material below controls.", nameof(kind));
         FormBorderStyle = FormBorderStyle.None; ShowInTaskbar = false;
         StartPosition = FormStartPosition.Manual; AutoScaleMode = AutoScaleMode.None;
         DoubleBuffered = true; TabStop = false;
@@ -611,7 +573,6 @@ internal sealed class TintSurface : Form
 
     protected override void Dispose(bool disposing)
     {
-        if (disposing) MovingTint?.Dispose();
         if (disposing && lastRegion != null) { lastRegion.Dispose(); lastRegion = null; }
         base.Dispose(disposing);
     }

@@ -184,7 +184,7 @@ internal static class RenderingConflictRegression
                 {
                     manager.Configure(new SurfaceAppearanceState(new ThemePreferences{Palette=ThemePalette.Warm},new ExplorerAppearanceSettings{TaskbarAcrylic=acrylic,TaskbarTransparency=100},Color.Coral,true));manager.Tick();
                     var layers=(System.Collections.Generic.Dictionary<IntPtr,TintSurface>)field.GetValue(manager);
-                    Assert(!layers[owner.Handle].Visible,"100% transparency leaves a taskbar color layer");
+                    Assert(!layers.ContainsKey(owner.Handle) && (manager.Background.Flags & 2)==0,"100% transparency leaves a taskbar color layer");
                 }
             }
         }

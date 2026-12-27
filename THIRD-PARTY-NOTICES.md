@@ -15,7 +15,7 @@ The portable Windows 11 release contains a separate, minimal Explorer theme runt
 - Copyright: Michael Maltsev and Windhawk contributors
 - License: GNU General Public License version 3
 
-It also contains the Windows 11 File Explorer Styler 1.7 mod by m417z:
+It also contains a modified Windows 11 File Explorer Styler 1.7 by m417z (1.7-piaoklxt.15). The matching source includes `ExplorerThemeRuntime/licenses/qmw-background.hpp`.
 
 - Source: https://github.com/ramensoftware/windhawk-mods/blob/main/mods/windows-11-file-explorer-styler.wh.cpp
 - License: GNU General Public License version 3
@@ -36,5 +36,5 @@ GPLv3 Windhawk mod, with the MusicWallpaper asynchronous adapter:
 Windows 11 Taskbar Styler 1.11 by m417z is also distributed under GPLv3 as a separate mod:
 
 - Pinned source: https://github.com/ramensoftware/windhawk-mods/blob/2cd9c600bfe13afb4fba68ec907a4b8084acc0a3/mods/windows-11-taskbar-styler.wh.cpp
-- Exact unmodified source: `ExplorerThemeRuntime/licenses/windows-11-taskbar-styler.wh.cpp`
+- The distributed fork `1.11-piaoklxt.1` uses a native gradient brush. Its corresponding files are `ExplorerThemeRuntime/licenses/windows-11-taskbar-styler.wh.cpp` and `qmw-background.hpp`.
 - Rebuild script: `scripts/build-taskbar-styler.ps1` using a separate Windhawk 1.7.3 developer toolchain.

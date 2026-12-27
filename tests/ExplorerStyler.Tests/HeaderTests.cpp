@@ -219,6 +219,14 @@ bool TestCompositorDragState() {
 }
 
 int main() {
+    qmw::Frame frame;
+    if (QmwMaterialColor(33,26,frame)!=0x1A212121) return 13;
+    frame.words[1]=1; frame.words[13]=0xFF0000;
+    unsigned material=QmwMaterialColor(33,26,frame);
+    if ((material>>24)!=122 || GetRValue(material)<220 || GetBValue(material)>10) return 14;
+    frame.words[1]=2;
+    if (QmwMaterialColor(33,26,frame)!=0x1A212121) return 15;
+    puts("Background-only material: red/blue order, taskbar isolation and pause restore PASS");
     InitTextAlphaLuts();
     auto bright = CompositeHeaderTint({237, 255, 246, 204});
     printf("Solid glyph coverage dark=%d light=%d; bright accent on dark header=%d,%d,%d\n",

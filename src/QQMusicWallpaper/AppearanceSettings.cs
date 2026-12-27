@@ -100,6 +100,8 @@ internal sealed class ExplorerAppearanceSettings
     public bool FileAreaAcrylic = true;
     public ExplorerHeaderStyle HeaderStyle;
     public int HeaderTint = 38;
+    // Runtime projection only. ThemePreferences owns persistence.
+    internal bool TaskbarBackground;
     public bool TaskbarAcrylic;
     public int TaskbarTransparency = 65;
     public bool ExtendBottom;
@@ -144,7 +146,7 @@ internal sealed class ExplorerAppearanceSettings
         return other != null && Enabled == other.Enabled && Transparency == other.Transparency &&
             TintGray == other.TintGray && SidebarAcrylic == other.SidebarAcrylic && FileAreaAcrylic == other.FileAreaAcrylic &&
             HeaderStyle == other.HeaderStyle && HeaderTint == other.HeaderTint &&
-            TaskbarAcrylic == other.TaskbarAcrylic && TaskbarTransparency == other.TaskbarTransparency &&
+            TaskbarBackground == other.TaskbarBackground && TaskbarAcrylic == other.TaskbarAcrylic && TaskbarTransparency == other.TaskbarTransparency &&
             ExtendBottom == other.ExtendBottom && EdgeDepth == other.EdgeDepth && FolderSizes == other.FolderSizes;
     }
 
@@ -152,12 +154,12 @@ internal sealed class ExplorerAppearanceSettings
 
     internal string CreateTaskbarConfiguration(string seed)
     {
-        string text = AppearanceIni.Set(seed, "Disabled", TaskbarAcrylic ? "0" : "1");
+        string text = AppearanceIni.Set(seed, "Disabled", (TaskbarAcrylic || (TaskbarBackground && TaskbarTransparency < 100)) ? "0" : "1");
         text = AppearanceIni.Set(text, "SettingsChangeTime", ((DateTime.UtcNow.Ticks - new DateTime(1970, 1, 1).Ticks) / TimeSpan.TicksPerSecond).ToString(CultureInfo.InvariantCulture));
         text = Regex.Replace(text, @"(?m)^controlStyles\[\d+\]\.[^\r\n]*(?:\r?\n|$)", "");
         double opacity = (100 - Math.Max(0, Math.Min(100, TaskbarTransparency))) / 100.0;
         return text.TrimEnd() + "\ncontrolStyles[0].target=Taskbar.TaskbarFrame > Grid#RootGrid > Taskbar.TaskbarBackground > Grid > Rectangle#BackgroundFill\n" +
-            "controlStyles[0].styles[0]=Fill:=<WindhawkBlur BlurAmount=\"24\" TintColor=\"{ThemeResource SystemAccentColor}\" TintOpacity=\"" +
+            "controlStyles[0].styles[0]=Fill:=<WindhawkBlur BlurAmount=\"" + (TaskbarAcrylic ? "24" : "0") + "\" TintColor=\"{ThemeResource SystemAccentColor}\" TintOpacity=\"" +
             opacity.ToString("0.##", CultureInfo.InvariantCulture) + "\"/>\n";
     }
 
@@ -172,7 +174,7 @@ internal sealed class ExplorerAppearanceSettings
         text = Regex.Replace(text, @"(?m)^controlStyles\[\d+\]\.[^\r\n]*(?:\r?\n|$)", "");
         string brush;
         if (HeaderStyle == ExplorerHeaderStyle.Acrylic)
-            brush = "<SolidColorBrush Color=\"Transparent\"/>";
+            brush = "<WindhawkBlur TintColor=\"#00000000\" OpaqueBase=\"True\"/>";
         else
         {
             double tint = HeaderStyle == ExplorerHeaderStyle.Neutral ? 0 : Math.Max(0, Math.Min(100, HeaderTint)) / 100.0;

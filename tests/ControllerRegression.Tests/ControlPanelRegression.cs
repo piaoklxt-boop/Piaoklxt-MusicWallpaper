@@ -88,7 +88,7 @@ internal static class ControlPanelRegression
             Assert(generated.Contains("TintOpacity=\"0.38\"") && generated.Contains("Disabled=1"), "Locale or master switch changed generated behavior.");
             settings.HeaderStyle = ExplorerHeaderStyle.Acrylic;
             generated = settings.CreateRuntimeConfiguration("[Mod]\n[Settings]\n");
-            Assert(generated.Contains("Color=\"Transparent\"") && !generated.Contains("OpaqueBase="), "Acrylic header still had an opaque override.");
+            Assert(generated.Contains("TintColor=\"#00000000\"") && !generated.Contains("SystemAccentColor"), "Acrylic header still had an opaque override.");
         }
         finally { Thread.CurrentThread.CurrentCulture = previous; Directory.Delete(root, true); }
     }

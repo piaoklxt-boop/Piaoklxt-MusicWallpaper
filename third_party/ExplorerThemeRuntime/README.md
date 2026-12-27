@@ -11,7 +11,7 @@ in the development repository for calculation bounds.
 This directory contains the minimal runtime used by Piaoklxt-MusicWallpaper to style File Explorer. Named address-bar and command-bar XAML controls composite the accent onto an opaque base selected by the actual XAML theme. The tint is bounded for text contrast. The GDI coverage mask preserves solid glyph interiors in both themes. This avoids both focus-dependent backdrop colors and black backing panels between nested controls. The classic file, navigation and preview panes share an accent-acrylic background with a lighter neutral tint.
 
 - Windhawk 1.7.3 runtime: GNU GPL v3, https://github.com/ramensoftware/windhawk/releases/tag/v1.7.3
-- Windows 11 File Explorer Styler 1.7 by m417z, with the Piaoklxt tint and opaque-header modifications (1.7-piaoklxt.14): GNU GPL v3, https://github.com/ramensoftware/windhawk-mods/blob/main/mods/windows-11-file-explorer-styler.wh.cpp
+- Windows 11 File Explorer Styler 1.7 by m417z, with the Piaoklxt tint and opaque-header modifications (1.7-piaoklxt.15): GNU GPL v3, https://github.com/ramensoftware/windhawk-mods/blob/main/mods/windows-11-file-explorer-styler.wh.cpp
 - The corresponding Windhawk 1.7.3 source is in `licenses/windhawk-1.7.3-source.zip`.
 - The exact mod source distributed with the binary is in `licenses/windows-11-file-explorer-styler.wh.cpp`.
 - The GPL v3 text is in `licenses/GPL-3.0.txt`.
@@ -32,7 +32,7 @@ Opaque navigation uses the exact resolved address/command-bar brush color, inclu
 
 ## Optional taskbar styling
 
-The seed also contains the unmodified Windows 11 Taskbar Styler 1.11 at upstream commit `2cd9c600bfe13afb4fba68ec907a4b8084acc0a3`, under GPLv3. Its source is preserved in `licenses/windows-11-taskbar-styler.wh.cpp`. Rebuild with `scripts/build-taskbar-styler.ps1` and the same external developer toolchain. The taskbar mod is disabled by default. Its generated rule targets the named taskbar background rectangle and uses the same system accent as Explorer; it does not replace taskbar input.
+The seed also contains a modified Windows 11 Taskbar Styler 1.11-piaoklxt.1 based on upstream commit `2cd9c600bfe13afb4fba68ec907a4b8084acc0a3`, under GPLv3. Its source is preserved in `licenses/windows-11-taskbar-styler.wh.cpp`. Rebuild with `scripts/build-taskbar-styler.ps1` and the same external developer toolchain. The taskbar mod is enabled for taskbar colors or acrylic. Its generated rule targets the named taskbar background rectangle and uses the same system accent as Explorer; it does not replace taskbar input.
 
 Changed active mod configurations are restored on apply failure. Taskbar effects are independent of the Explorer master switch. The renderer handles bottom-edge extension separately, reusing its composition surface beneath the primary working area.
 
@@ -43,3 +43,8 @@ The Explorer fork retains an unadvised XAML watcher until its callback threads h
 ## Interactive movement
 
 The Explorer fork applies the configured acrylic opacity and tint when enabling or updating the material. Windows retains that policy through interactive moves and resizes. The native regression checks the requested material and opacity and counts composition writes at drag boundaries and during position changes.
+
+
+## Background composition
+
+Both GPL modules use licenses/qmw-background.hpp. The controller publishes RGB stops locally. The Explorer brush colors the navigation and command backgrounds, and the shared acrylic material uses the sidebar sample. The taskbar brush updates BackgroundFill with optional blur. Neither component draws a foreground tint. Readers drop expired frames. The controller has no native brush callbacks or window hooks for these colors.

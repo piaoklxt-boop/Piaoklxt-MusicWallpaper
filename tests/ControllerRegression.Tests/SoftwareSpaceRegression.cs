@@ -83,6 +83,11 @@ internal static class SoftwareSpaceRegression
             Assert(config.Contains("Disabled=0") && config.Contains("TintOpacity=\"0.13\"") && !config.Contains("old"), "Taskbar styling depends on Explorer's switch or retained old styles.");
             settings.TaskbarAcrylic = false;
             Assert(settings.CreateTaskbarConfiguration(config).Contains("Disabled=1"), "Taskbar acrylic cannot be disabled.");
+            settings.TaskbarBackground=true;
+            var colorOnly=settings.CreateTaskbarConfiguration(config);
+            Assert(colorOnly.Contains("Disabled=0") && colorOnly.Contains("BlurAmount=\"0\"") &&
+                colorOnly.Contains("Rectangle#BackgroundFill") && colorOnly.Contains("TintOpacity=\"0.13\""),
+                "Color without blur must still target the native background only");
             File.WriteAllText(path, "EdgeDepth=0\nTaskbarTransparency=500\nPalette=99\n");
             Assert(ExplorerAppearanceSettings.Load(path).EdgeDepth == 1 && ExplorerAppearanceSettings.Load(path).TaskbarTransparency == 100,
                 "Invalid extension settings escaped clamping.");

@@ -147,7 +147,7 @@ internal sealed class ControlPanelForm : Form
         Add(e, Section("亚克力区域"));
         Add(e, files);
         Add(e, sidebar);
-        Add(e, Hint("分别控制文件列表与左侧导航；关闭的区域使用不透明底色。"));
+        Add(e, Hint("只给背景配色，文字和图标保持原样。启用亚克力的区域共享同一底色。"));
         Add(e, SliderRow("亚克力透明度", transparency, "%"));
         Add(e, SliderRow("亚克力底色亮度", gray, ""));
         Add(e, Section("地址栏与命令栏"));
@@ -178,7 +178,7 @@ internal sealed class ControlPanelForm : Form
         Add(t, Hint("配色明暗只改变色层亮度，不切换系统黑白主题。应用明暗由上面的设置独立控制，暂停后恢复原系统主题。"));
         var b = taskbarPage.Item2;
         Add(b, taskbarColors);
-        Add(b, Hint("配色色层与亚克力分别控制，共用下方透明度。关闭色层后，亚克力仍可显示 Windows 原有颜色。"));
+        Add(b, Hint("配色只作用于任务栏背景。亚克力控制模糊，两者共用下方透明度。"));
         Add(b, Section("亚克力材质"));
         Add(b, taskbar);
         Add(b, SliderRow("任务栏透明度", taskbarTransparency, "%"));

@@ -35,6 +35,8 @@ internal static class BroadThemeRegression
     {
         run("readability Explorer attached header and navigation protect glyph contrast", ExplorerReadability);
         run("readability document, taskbar and general layers protect glyph contrast", LayerReadability);
+        foreach (var kind in new[] { SurfaceKind.Explorer, SurfaceKind.Taskbar })
+            run("native background never covers text or icons on " + kind, () => BackgroundOnly(kind));
         run("broad theme light and dark persist with independent application switches", Settings);
         run("broad theme reaches all surface kinds and clears stale animation", Surfaces);
         run("broad theme discovers ordinary external windows and rejects tool windows", Discovery);
@@ -77,20 +79,41 @@ internal static class BroadThemeRegression
         Assert(alpha>0 && alpha<=limit, name+" washes out text, alpha="+alpha);
     }
 
-    private static void ExplorerReadability()
+    private static void BackgroundOnly(SurfaceKind kind)
     {
         using var owner = new Fixture();
         using var tree = new TreeView();
         owner.Controls.Add(tree); owner.Show(); Pump(10);
         Assert(CreateWindowEx(0,"SysTreeView32","",0x50000000,0,40,100,150,owner.Handle,IntPtr.Zero,IntPtr.Zero,IntPtr.Zero)!=IntPtr.Zero,"Tree missing");
-        using var manager = new AppearanceSurfaces((h,s)=>h==owner.Handle ? SurfaceKind.Explorer : SurfaceKind.None);
-        foreach (var palette in new[]{ ThemePalette.Artwork, ThemePalette.Spectrum })
+        using var manager = new AppearanceSurfaces((h,s)=>h==owner.Handle ? kind : SurfaceKind.None);
+        foreach (var palette in new[]{ ThemePalette.Artwork, ThemePalette.MonochromeGradient, ThemePalette.Spectrum })
         {
-            manager.Configure(new SurfaceAppearanceState(new ThemePreferences{Palette=palette},
-                new ExplorerAppearanceSettings{HeaderTint=93,Transparency=90},Color.White,true));
+            var options = new ExplorerAppearanceSettings{HeaderTint=93,Transparency=90,FileAreaAcrylic=false,TaskbarAcrylic=false};
+            manager.Configure(new SurfaceAppearanceState(new ThemePreferences{Palette=palette},options,Color.Teal,true));
             manager.Tick();
-            CheckContrast(SurfaceMotionRegression.Sidebar(owner.Handle),"sidebar",28);
-            CheckContrast(SurfaceMotionRegression.Header(owner.Handle),"header",28);
+            Assert(SurfaceMotionRegression.Sidebar(owner.Handle)==IntPtr.Zero &&
+                SurfaceMotionRegression.Header(owner.Handle)==IntPtr.Zero, "Explorer child tint still covers foreground");
+            Assert(!Layers(manager).ContainsKey(owner.Handle), kind + " still owns a foreground wash");
+        }
+    }
+
+    private static void ExplorerReadability()
+    {
+        using var manager = new AppearanceSurfaces((h,s)=>SurfaceKind.None);
+        foreach (var tone in new[]{ ThemeTone.Light, ThemeTone.Dark, ThemeTone.Original })
+        {
+            var theme = new ThemePreferences { Tone=tone, QQMusic=false, GeneralApps=false };
+            var options = new ExplorerAppearanceSettings { HeaderTint=93, Transparency=90 };
+            manager.Configure(new SurfaceAppearanceState(theme,options,Color.Teal,true)); manager.Tick();
+            int expected = ThemePaletteColors.ApplyTone(Color.Teal,tone).ToArgb() & 0xffffff;
+            Assert(manager.Background.Flags==3, "Color-only taskbar lost its independent target");
+            for (int i=3;i<=13;i++) Assert(manager.Background.ColorAt(i)==expected, "Solid color altered before background composition");
+            options.Enabled=false;
+            manager.Configure(new SurfaceAppearanceState(theme,options,Color.Red,true)); manager.Tick();
+            Assert(manager.Background.Flags==2, "Explorer disable leaked into taskbar");
+            theme.TaskbarColors=false;
+            manager.Configure(new SurfaceAppearanceState(theme,options,Color.Red,true)); manager.Tick();
+            Assert(manager.Background.Flags==0, "Disabled brush retained old colors");
         }
     }
 
@@ -100,18 +123,15 @@ internal static class BroadThemeRegression
         owner.Show(); Pump(10);
         using var region = new Region(new Rectangle(Point.Empty,owner.Size));
         using var field = ThemePaletteColors.CreateField(ThemePalette.Warm,0);
-        foreach (var kind in new[]{SurfaceKind.Application,SurfaceKind.Word,SurfaceKind.Excel,SurfaceKind.PowerPoint,SurfaceKind.Taskbar,SurfaceKind.Explorer})
+        foreach (var kind in new[]{SurfaceKind.Application,SurfaceKind.Word,SurfaceKind.Excel,SurfaceKind.PowerPoint})
         using (var layer = new TintSurface(owner.Handle,(uint)Process.GetCurrentProcess().Id,kind))
         {
-            int max = kind == SurfaceKind.Taskbar || kind == SurfaceKind.Explorer ? 100 : 45;
+            const int max = 45;
             layer.Present(owner.Bounds,region,max,null,Color.White);
             CheckContrast(layer.Handle,kind+" solid",31);
             double high = layer.Opacity;
             layer.Present(owner.Bounds,region,9,null,Color.White);
-            if (kind == SurfaceKind.Explorer)
-                Assert(Math.Abs(high-27d/255)<.0001, "Explorer fallback must match the attached layer");
-            else
-                Assert(layer.Opacity>0 && layer.Opacity<high && layer.Opacity<.05, "Low strength ignored");
+            Assert(layer.Opacity>0 && layer.Opacity<high && layer.Opacity<.05, "Low strength ignored");
             layer.Present(owner.Bounds,region,max,field,Color.White);
             CheckContrast(layer.Handle,kind+" moving",39);
             layer.Present(owner.Bounds,region,0,field,Color.White);
@@ -121,13 +141,11 @@ internal static class BroadThemeRegression
 
     private static void Surfaces()
     {
-        foreach(var kind in new[]{SurfaceKind.Explorer,SurfaceKind.Taskbar,SurfaceKind.Word,SurfaceKind.Excel,SurfaceKind.PowerPoint,SurfaceKind.Application})
+        foreach(var kind in new[]{SurfaceKind.Word,SurfaceKind.Excel,SurfaceKind.PowerPoint,SurfaceKind.Application})
         using(var owner=new Fixture())
         using(var tree=new TreeView { Dock=DockStyle.Fill })
         {
             owner.Controls.Add(tree); owner.Show(); Pump(10);
-            if(kind==SurfaceKind.Explorer)
-                Assert(CreateWindowEx(0,"SysTreeView32","",0x50000000,0,40,320,160,owner.Handle,IntPtr.Zero,IntPtr.Zero,IntPtr.Zero)!=IntPtr.Zero,"Native sidebar fixture missing");
             using(var manager=new AppearanceSurfaces((h,s)=>h==owner.Handle?kind:SurfaceKind.None))
             {
                 double light=0,dark=0;
@@ -136,8 +154,7 @@ internal static class BroadThemeRegression
                     var theme=new ThemePreferences{Palette=ThemePalette.Spectrum,Tone=tone};
                     manager.Configure(new SurfaceAppearanceState(theme,new ExplorerAppearanceSettings {TaskbarAcrylic=false},Color.Teal,true)); manager.Tick();
                     var layer=Layers(manager)[owner.Handle];
-                    bool visible = kind == SurfaceKind.Explorer
-                        ? Native.IsWindowVisible(SurfaceMotionRegression.Sidebar(owner.Handle)) : layer.Visible;
+                    bool visible = layer.Visible;
                     Assert(visible && layer.Field!=null, "Missing flowing layer for "+kind);
                     double brightness=0; foreach(int x in new[]{8,24,40,56}) foreach(int y in new[]{8,20,32}) brightness+=layer.Field.GetPixel(x,y).GetBrightness();
                     if(tone==ThemeTone.Light)light=brightness;else dark=brightness;
@@ -145,8 +162,7 @@ internal static class BroadThemeRegression
                 Assert(light-dark>3, "Light and dark look identical for "+kind);
                 manager.Configure(new SurfaceAppearanceState(new ThemePreferences{Palette=ThemePalette.Artwork,Tone=ThemeTone.Light},new ExplorerAppearanceSettings(),Color.Teal,true)); manager.Tick();
                 var solid=Layers(manager)[owner.Handle];
-                Color painted = kind == SurfaceKind.Explorer ? Color.FromArgb(SurfaceMotionRegression.Pixel(
-                    SurfaceMotionRegression.Sidebar(owner.Handle))) : solid.BackColor;
+                Color painted = solid.BackColor;
                 Assert(solid.Field==null && painted.ToArgb()==ThemePaletteColors.ApplyTone(Color.Teal,ThemeTone.Light).ToArgb(), "Old animation survived solid theme on "+kind);
             }
         }
