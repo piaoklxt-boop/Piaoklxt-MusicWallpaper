@@ -64,6 +64,17 @@ jobs:
           if ($LASTEXITCODE -ne 0) { throw 'Folder-size cache build failed.' }
           & (Join-Path $out 'FolderSizes.Tests.exe')
           if ($LASTEXITCODE -ne 0) { throw 'Folder-size cache regressions failed.' }
+      - name: Native wallpaper background regressions
+        shell: pwsh
+        run: |
+          $vswhere = Join-Path ${env:ProgramFiles(x86)} 'Microsoft Visual Studio\Installer\vswhere.exe'
+          $msbuild = & $vswhere -latest -products * -requires Microsoft.Component.MSBuild -find MSBuild\**\Bin\MSBuild.exe | Select-Object -First 1
+          $out = Join-Path $pwd 'artifacts\wallpaper-background-tests\'
+          $obj = Join-Path $pwd 'artifacts\wallpaper-background-obj\'
+          & $msbuild tests\WallpaperBackground.Tests\WallpaperBackground.Tests.vcxproj /p:Configuration=Release /p:Platform=x64 "/p:OutDir=$out" "/p:IntDir=$obj" '-bl:artifacts\test-logs\wallpaper-background-{}.binlog'
+          if ($LASTEXITCODE -ne 0) { throw 'Wallpaper background build failed.' }
+          & (Join-Path $out 'WallpaperBackground.Tests.exe')
+          if ($LASTEXITCODE -ne 0) { throw 'Wallpaper background regressions failed.' }
       - name: Build portable package
         id: package
         shell: pwsh

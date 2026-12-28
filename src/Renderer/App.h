@@ -33,7 +33,7 @@ public:
     void StopCapture();
     void InitializeWithWindow(HWND window);
     void SetDesktopViewport(float width, float height, float extension);
-    void SetEdgeColor(uint32_t rgb);
+    void RefreshBackground();
     uint32_t EdgeColor() const;
     void SetQQMusicTint(uint32_t argb);
     uint32_t QQMusicTint() const;
@@ -58,6 +58,8 @@ private:
     winrt::Windows::UI::Composition::CompositionDrawingSurface m_tintSurface{ nullptr };
     winrt::Windows::UI::Composition::CompositionSurfaceBrush m_fieldBrush{ nullptr };
     uint32_t m_fieldHash = 0;
+    uint32_t m_edgeTint = 0;
+    bool m_extend = false;
 
     HWND m_mainWindow = nullptr;
 

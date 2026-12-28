@@ -1,5 +1,6 @@
 #include "pch.h"
 #include "SimpleCapture.h"
+#include "WallpaperBackground.h"
 
 namespace winrt
 {
@@ -76,8 +77,9 @@ void SimpleCapture::IsBorderRequired(bool value)
     SetBorderAsync(m_session, value);
 }
 
-void SimpleCapture::StartCapture()
+void SimpleCapture::StartCapture(HWND owner)
 {
+    m_owner = owner;
     CheckClosed();
     m_session.StartCapture();
 }
@@ -164,6 +166,52 @@ DXGI_COLOR_SPACE_TYPE SimpleCapture::GetColorSpaceFromPixelFormat(DXGI_FORMAT fo
     }
 }
 
+void SimpleCapture::QueueBackground(ID3D11Texture2D* source) noexcept
+{
+    using namespace WallpaperBackground;
+    const auto now = GetTickCount64();
+    if (m_pending || now < m_nextSample || !m_sampleBackground.load()) return;
+    m_nextSample = now + 200;
+    D3D11_TEXTURE2D_DESC desc{};
+    source->GetDesc(&desc);
+    if (desc.Format != DXGI_FORMAT_B8G8R8A8_UNORM || desc.SampleDesc.Count != 1 ||
+        desc.Width < 128 || desc.Height < 64 || desc.Width != static_cast<UINT>(m_lastSize.Width) ||
+        desc.Height != static_cast<UINT>(m_lastSize.Height)) return;
+    if (!m_band || m_bandWidth != desc.Width)
+    {
+        D3D11_TEXTURE2D_DESC staging{};
+        staging.Width = desc.Width;
+        staging.Height = Rows;
+        staging.MipLevels = staging.ArraySize = staging.SampleDesc.Count = 1;
+        staging.Format = desc.Format;
+        staging.Usage = D3D11_USAGE_STAGING;
+        staging.CPUAccessFlags = D3D11_CPU_ACCESS_READ;
+        m_band = nullptr;
+        if (FAILED(m_d3dDevice->CreateTexture2D(&staging, nullptr, m_band.put()))) return;
+        m_bandWidth = desc.Width;
+    }
+    D3D11_BOX area{0, desc.Height - Inset - Rows, 0, desc.Width, desc.Height - Inset, 1};
+    m_d3dContext->CopySubresourceRegion(m_band.get(), 0, 0, 0, 0, source, 0, &area);
+    m_pending = true;
+}
+
+void SimpleCapture::ReadBackground() noexcept
+{
+    if (!m_pending) return;
+    D3D11_MAPPED_SUBRESOURCE mapped{};
+    HRESULT hr = m_d3dContext->Map(m_band.get(), 0, D3D11_MAP_READ, D3D11_MAP_FLAG_DO_NOT_WAIT, &mapped);
+    if (hr == DXGI_ERROR_WAS_STILL_DRAWING) return;
+    m_pending = false;
+    if (FAILED(hr)) return;
+    auto color = WallpaperBackground::Estimate(static_cast<const uint8_t*>(mapped.pData), mapped.RowPitch, m_bandWidth);
+    m_d3dContext->Unmap(m_band.get(), 0);
+    if (color && color != m_background.load())
+    {
+        m_background.store(color);
+        PostMessageW(m_owner, BackgroundChanged, 0, 0);
+    }
+}
+
 void SimpleCapture::OnFrameArrived(winrt::Direct3D11CaptureFramePool const& sender, winrt::IInspectable const&)
 {
     auto swapChainResizedToFrame = false;
@@ -188,6 +236,8 @@ void SimpleCapture::OnFrameArrived(winrt::Direct3D11CaptureFramePool const& send
 
             // copy surfaceTexture to backBuffer
             m_d3dContext->CopyResource(backBuffer.get(), surfaceTexture.get());
+            if (swapChainResizedToFrame) { m_pending = false; m_nextSample = 0; }
+            else QueueBackground(surfaceTexture.get());
         }
         else
         {
@@ -250,6 +300,8 @@ void SimpleCapture::OnFrameArrived(winrt::Direct3D11CaptureFramePool const& send
 
     DXGI_PRESENT_PARAMETERS presentParameters{};
     m_swapChain->Present1(1, 0, &presentParameters);
+
+    ReadBackground();
 
     // The controller must not hide or maximize the source until WGC has copied
     // and presented one frame from the window in its original state.

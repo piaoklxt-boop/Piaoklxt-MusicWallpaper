@@ -299,8 +299,7 @@ namespace QQMusicWallpaperThemeSync
         private void RefreshSurfaces()
         {
             surfaces.Configure(new QQMusicWallpaper.SurfaceAppearanceState(CurrentPreferences(), explorerPreferences,
-                lastColor, wallpaperSessionActive && !shuttingDown, !shuttingDown, currentPlayer, netEase,
-                currentPlayer == samplePlayer ? lastLight : null));
+                lastColor, wallpaperSessionActive && !shuttingDown, !shuttingDown, currentPlayer, netEase));
         }
 
         private void UpdateMenu()

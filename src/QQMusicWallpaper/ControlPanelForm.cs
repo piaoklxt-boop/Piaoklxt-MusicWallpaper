@@ -187,7 +187,7 @@ internal sealed class ControlPanelForm : Form
         var w = b;
         Add(w, Section("任务栏下方的壁纸"));
         Add(w, extendBottom);
-        Add(w, Hint("只延伸纯色背景，不复制歌词和播放控件。无法获取背景色时使用中性底色。"));
+        Add(w, Hint("只延伸音乐画面底部的背景色，不复制歌词和控件。任务栏透明度独立生效。"));
 
         var buttons = new TableLayoutPanel { Dock = DockStyle.Fill, AutoSize = true, ColumnCount = 4, RowCount = 1, Margin = new Padding(0, 8, 0, 0) };
         buttons.ColumnStyles.Add(new ColumnStyle(SizeType.AutoSize));

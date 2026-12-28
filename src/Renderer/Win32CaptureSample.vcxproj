@@ -160,6 +160,7 @@
     <ClInclude Include="pch.h" />
     <ClInclude Include="SampleWindow.h" />
     <ClInclude Include="SimpleCapture.h" />
+    <ClInclude Include="WallpaperBackground.h" />
     <ClInclude Include="WindowList.h" />
   </ItemGroup>
   <ItemGroup>

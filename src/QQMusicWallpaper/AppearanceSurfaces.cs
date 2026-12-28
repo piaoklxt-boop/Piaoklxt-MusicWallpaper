@@ -18,10 +18,9 @@ internal sealed class SurfaceAppearanceState
     internal readonly bool QQWindowActive;
     internal readonly WallpaperPlayer Player;
     internal readonly NetEaseMonitor NetEase;
-    internal readonly bool? PlayerLight;
-    internal SurfaceAppearanceState(ThemePreferences theme, ExplorerAppearanceSettings explorer, Color accent, bool active, bool qqWindowActive = false, WallpaperPlayer player = WallpaperPlayer.QQMusic, NetEaseMonitor netEase = null, bool? playerLight = null)
+    internal SurfaceAppearanceState(ThemePreferences theme, ExplorerAppearanceSettings explorer, Color accent, bool active, bool qqWindowActive = false, WallpaperPlayer player = WallpaperPlayer.QQMusic, NetEaseMonitor netEase = null)
     {
-        Player = player; NetEase = netEase; PlayerLight = playerLight;
+        Player = player; NetEase = netEase;
         Theme = theme.Copy(); Explorer = explorer.Copy(); Accent = accent; Active = active && theme.Enabled;
         QQWindowActive = (active || qqWindowActive) && theme.Enabled && theme.QQMusic && theme.QQMusicTint > 0;
     }
@@ -87,10 +86,6 @@ internal sealed class AppearanceSurfaces : IDisposable
     private void Refresh()
     {
         var current = state;
-        // Independent of shell tint, lyrics visibility, and the color-source override.
-        if (current != null && current.Explorer.ExtendBottom)
-            tint.ApplyEdge(RendererAppearance.EdgeRgb(current.Player, current.PlayerLight,
-                current.Theme.Enabled ? current.Theme.Tone : ThemeTone.Original, PlaybackAccent.NetEase.LastSampledColor));
         if (current == null || (!current.Active && !current.QQWindowActive))
         { Clear(); return; }
         bool generalColorAvailable = !current.Accent.IsEmpty ||

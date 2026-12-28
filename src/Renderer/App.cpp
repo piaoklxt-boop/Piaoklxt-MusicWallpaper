@@ -1,5 +1,6 @@
 #include "pch.h"
 #include "App.h"
+#include "WallpaperBackground.h"
 #include "CaptureSnapshot.h"
 
 namespace winrt
@@ -48,12 +49,12 @@ App::App(winrt::ContainerVisual root)
 
     // The edge is a separate opaque color. Never attach a capture surface to it.
     m_edge = m_compositor.CreateSpriteVisual();
-    m_edge.Brush(m_compositor.CreateColorBrush(winrt::Color{ 255, 24, 24, 24 }));
+    m_edge.Brush(m_compositor.CreateColorBrush(winrt::Color{ 0, 0, 0, 0 }));
     m_edge.IsVisible(false);
     m_root.Children().InsertAtBottom(m_edge);
 
     // Clip the player's tint to the work area. Taskbar tint belongs to the shell.
-    // No extra capture, pixel readback, source mutation or input-owning window.
+    // Only the player frame contributes to the base. Shell opacity stays independent.
     m_tintBrush = m_compositor.CreateColorBrush(winrt::Color{ 0, 0, 0, 0 });
     m_tint = m_compositor.CreateSpriteVisual();
     m_tint.RelativeSizeAdjustment({ 0, 0 });
@@ -82,6 +83,8 @@ void App::SetQQMusicTint(uint32_t argb)
     m_tintBrush.Color(winrt::Color{ alpha, static_cast<uint8_t>(argb >> 16),
         static_cast<uint8_t>(argb >> 8), static_cast<uint8_t>(argb) });
     m_tint.IsVisible(alpha != 0);
+    m_edgeTint = QQMusicTint();
+    RefreshBackground();
 }
 
 void App::SetQQMusicField(uint32_t const* pixels, int strength)
@@ -119,6 +122,10 @@ void App::SetQQMusicField(uint32_t const* pixels, int strength)
     hash = (hash ^ static_cast<uint32_t>(strength)) * 16777619u;
     for (int i = 0; i < 64 * 40; ++i) hash = (hash ^ pixels[i]) * 16777619u;
     m_fieldHash = hash;
+    // Use the generated field at the lower center, never a player control.
+    m_edgeTint = ((std::clamp(strength, 0, 45) * 255u + 50) / 100 << 24) |
+        (pixels[39 * 64 + 32] & 0xffffff);
+    RefreshBackground();
 }
 
 uint32_t App::QQMusicTint() const
@@ -128,11 +135,16 @@ uint32_t App::QQMusicTint() const
         (static_cast<uint32_t>(color.G) << 8) | color.B;
 }
 
-void App::SetEdgeColor(uint32_t rgb)
+void App::RefreshBackground()
 {
-    auto brush = m_edge.Brush().as<winrt::CompositionColorBrush>();
-    brush.Color(winrt::Color{ 255, static_cast<uint8_t>(rgb >> 16),
-        static_cast<uint8_t>(rgb >> 8), static_cast<uint8_t>(rgb) });
+    auto color = m_capture ? WallpaperBackground::WithTint(m_capture->Background(), m_edgeTint) : 0;
+    if (m_extend && color)
+    {
+        auto brush = m_edge.Brush().as<winrt::CompositionColorBrush>();
+        brush.Color(winrt::Color{ 255, static_cast<uint8_t>(color >> 16),
+            static_cast<uint8_t>(color >> 8), static_cast<uint8_t>(color) });
+    }
+    m_edge.IsVisible(m_extend && color != 0);
 }
 
 uint32_t App::EdgeColor() const
@@ -146,7 +158,7 @@ uint32_t App::EdgeColor() const
 
 void App::SetDesktopViewport(float width, float height, float extension)
 {
-    // Only geometry is shared. No source pixels, visual surface or texture reads.
+    // The extension has no surface brush and accepts no player geometry.
     m_content.AnchorPoint({ 0, 0 });
     m_content.RelativeOffsetAdjustment({ 0, 0, 0 });
     m_content.RelativeSizeAdjustment({ 0, 0 });
@@ -154,7 +166,9 @@ void App::SetDesktopViewport(float width, float height, float extension)
     m_tint.Size({ width, height });
     m_edge.Offset({ 0, height, 0 });
     m_edge.Size({ width, std::max(0.0f, extension) });
-    m_edge.IsVisible(extension > 0);
+    m_extend = extension > 0;
+    if (m_capture) m_capture->EnableBackground(m_extend);
+    RefreshBackground();
 }
 
 winrt::GraphicsCaptureItem App::TryStartCaptureFromWindowHandle(HWND hwnd)
@@ -349,7 +363,8 @@ void App::StartCaptureFromItem(winrt::GraphicsCaptureItem item)
     auto surface = m_capture->CreateSurface(m_compositor);
     m_brush.Surface(surface);
 
-    m_capture->StartCapture();
+    RefreshBackground();
+    m_capture->StartCapture(m_mainWindow);
 }
 
 void App::InitializeObjectWithWindowHandle(winrt::Windows::Foundation::IUnknown const& object)
@@ -370,6 +385,7 @@ void App::StopCapture()
     {
         m_capture->Close();
         m_capture = nullptr;
+        RefreshBackground();
         m_brush.Surface(nullptr);
     }
 }

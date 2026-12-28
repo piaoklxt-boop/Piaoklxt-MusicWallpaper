@@ -11,7 +11,10 @@ public:
         winrt::Windows::Graphics::DirectX::DirectXPixelFormat pixelFormat);
     ~SimpleCapture() { Close(); }
 
-    void StartCapture();
+    static constexpr UINT BackgroundChanged = WM_APP + 0x514;
+    void StartCapture(HWND owner);
+    uint32_t Background() const { return m_background.load(); }
+    void EnableBackground(bool enabled) { m_sampleBackground = enabled; }
     winrt::Windows::UI::Composition::ICompositionSurface CreateSurface(
         winrt::Windows::UI::Composition::Compositor const& compositor);
 
@@ -53,6 +56,16 @@ private:
         }
     }
 
+    void QueueBackground(ID3D11Texture2D* source) noexcept;
+    void ReadBackground() noexcept;
+    HWND m_owner = nullptr;
+    std::atomic<uint32_t> m_background{0};
+    std::atomic<bool> m_sampleBackground{true};
+    // Accessed only by the capture callback.
+    winrt::com_ptr<ID3D11Texture2D> m_band;
+    unsigned m_bandWidth = 0;
+    bool m_pending = false;
+    ULONGLONG m_nextSample = 0;
     void ResizeSwapChain();
     bool TryResizeSwapChain(winrt::Windows::Graphics::Capture::Direct3D11CaptureFrame const& frame);
     bool TryUpdatePixelFormat();

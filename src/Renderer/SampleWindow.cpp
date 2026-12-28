@@ -173,12 +173,11 @@ SampleWindow::~SampleWindow()
 LRESULT SampleWindow::MessageHandler(UINT const message, WPARAM const wparam, LPARAM const lparam)
 {
     static const UINT edgeSettings = RegisterWindowMessageW(L"PiaoklxtMusicWallpaper.EdgeSettings.v1");
-    static const UINT edgeColor = RegisterWindowMessageW(L"PiaoklxtMusicWallpaper.EdgeColor.v1");
     static const UINT edgeQuery = RegisterWindowMessageW(L"PiaoklxtMusicWallpaper.EdgeColor.Query.v1");
     if (edgeQuery && message == edgeQuery && m_app) return static_cast<LRESULT>(m_app->EdgeColor());
-    if (edgeColor && message == edgeColor && m_app)
+    if (message == SimpleCapture::BackgroundChanged && m_app)
     {
-        m_app->SetEdgeColor(static_cast<uint32_t>(wparam));
+        m_app->RefreshBackground();
         return 0;
     }
     static const UINT tintSettings = RegisterWindowMessageW(L"PiaoklxtMusicWallpaper.QQMusicTint.v1");
