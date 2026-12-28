@@ -12,7 +12,7 @@ namespace QQMusicWallpaper;
 
 internal static class AppInfo
 {
-	public const string Version = "1.7.16";
+	public const string Version = "1.5.0";
 	public const string RepositoryUrl = "https://github.com/piaoklxt-boop/Piaoklxt-MusicWallpaper";
 	public const string ReleasesUrl = RepositoryUrl + "/releases";
 	public const string LatestReleaseApi =

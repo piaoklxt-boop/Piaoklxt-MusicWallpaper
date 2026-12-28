@@ -11,3 +11,5 @@ Each release contains the managed controller, native renderer, application icon,
 ## Consequences
 
 Users can unzip and launch without installing development tools. Contributors still restore NuGet packages and build both components. Moving the extracted folder is supported: the next launch updates the startup entry to the new path.
+
+The v1.5.0 ZIP includes NetEase setup instructions and an optional plugin. Neither music client is bundled. Publish a SHA-256 sidecar for the same ZIP that passed local verification.

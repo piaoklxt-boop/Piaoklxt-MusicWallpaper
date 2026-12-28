@@ -45,3 +45,5 @@ Before changing input routing, popup behavior, accessibility caching, hook recov
 | Route Explorer and taskbar colors exclusively to native backgrounds, including during moves, pause and fallback. | ShellBackground, TintSurface constructor, BroadThemeRegression.BackgroundOnly, SurfaceMotionRegression and scripts/build-explorer-styler.ps1. |
 | Use native captions and borders for applications and Office. Never tint the client area or modify documents. | ApplicationFrame, TintSurface constructor, BroadThemeRegression.LayerReadability and VividThemeRegression.VisibleMotion. |
 | An invalidated snapshot may still be inside a native provider. Drain accessibility work only at process exit. | AccessibilityWork.Current.Shutdown, controller Main and ControllerRegression.Tests.Program.ShutdownReads. |
+
+For dual-player releases, keep the public version in sync across both READMEs, the changelog, the controller and the release ZIP. Separate checks of the selected player from checks of the configured color source.

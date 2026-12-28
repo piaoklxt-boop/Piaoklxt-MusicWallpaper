@@ -4,6 +4,8 @@ This glossary names the project-specific surfaces and interactions shared by the
 
 ## Language
 
+- **Wallpaper player** is the selected source for capture and playback commands. The **color source** can follow that player or stay fixed on QQ Music or NetEase Cloud Music.
+
 **Desktop mirror**:
 The live QQ Music image presented behind normal Windows desktop icons.
 _Avoid_: Wallpaper window, copied player
