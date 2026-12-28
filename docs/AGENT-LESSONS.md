@@ -268,3 +268,9 @@ This is the project record of approaches that failed during development. It cont
 - During a local check, compare the actual desktop above the taskbar with the selected source. Confirm the non-icon area has no compressed imagery. Exercise the extension switch and verify the brush remains a single color for old depth inputs. A locked session cannot establish visual acceptance.
 
 - A neutral fill changed the apparent taskbar color even when shell readback matched the theme. Derive only a representative flat color from the existing player frame, independent of playback accent selection. Check that a real window beneath the taskbar still shows through. Never copy a texture into the extension.
+
+### Song changes and system responsiveness
+
+- A background worker still caused system-wide stalls by sending settings and theme invalidation to hundreds of hidden and visible windows on every accent change. Keep song accents separate from actual application light/dark changes and explicit theme restoration. Preserve stronger pending requests when coalescing.
+- Compare window responsiveness during real color transitions, confirm the native background acknowledgment and distinguish batch duration from blocked input. A successful playback command alone does not exercise this path.
+- Limiting notifications alone did not remove the stall. Isolated changes to AccentColorMenu and StartColorMenu reproduced it without any messages. Keep both values out of automatic writes and new backups. Preserve restoration of older backups.

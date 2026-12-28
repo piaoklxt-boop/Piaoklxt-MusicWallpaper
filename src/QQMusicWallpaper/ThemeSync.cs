@@ -9,6 +9,7 @@ using System.Text;
 using System.Threading;
 using System.Windows.Forms;
 using Microsoft.Win32;
+using ThemeChange = QQMusicWallpaper.ThemeChange;
 
 namespace QQMusicWallpaperThemeSync
 {
@@ -467,7 +468,6 @@ namespace QQMusicWallpaperThemeSync
             var lines = new System.Collections.Generic.List<string>();
             Save(lines, Dwm, "AccentColor"); Save(lines, Dwm, "ColorizationColor"); Save(lines, Dwm, "ColorizationAfterglow");
             Save(lines, Dwm, "ColorPrevalence");
-            Save(lines, Explorer, "AccentColorMenu"); Save(lines, Explorer, "StartColorMenu");
             SaveBinary(lines, Explorer, "AccentPalette");
             Save(lines, Personalize, "AppsUseLightTheme"); Save(lines, Personalize, "SystemUsesLightTheme"); Save(lines, Personalize, "ColorPrevalence");
             Save(lines, Desktop, "AutoColorization");
@@ -544,11 +544,12 @@ namespace QQMusicWallpaperThemeSync
         }
 
         public static void Apply(Color c, bool? light, bool colorizeShell, bool darkApps)
-        { Apply(c, light, colorizeShell, darkApps, path => Registry.CurrentUser.CreateSubKey(path), Notify); }
+        { Apply(c, light, colorizeShell, darkApps, path => Registry.CurrentUser.CreateSubKey(path), notifications.Request); }
 
-        internal static void Apply(Color c, bool? light, bool colorizeShell, bool darkApps, Func<string, RegistryKey> open, Action notify)
+        internal static void Apply(Color c, bool? light, bool colorizeShell, bool darkApps,
+            Func<string, RegistryKey> open, Action<ThemeChange> notify)
         {
-            bool changed = false;
+            bool changed = false, appearance = false;
             int rgb = (c.R << 16) | (c.G << 8) | c.B;
             int bgr = unchecked((int)0xFF000000) | (c.B << 16) | (c.G << 8) | c.R;
             using (var key = open(Dwm))
@@ -560,24 +561,25 @@ namespace QQMusicWallpaperThemeSync
             }
             using (var key = open(Explorer))
             {
-                changed |= Write(key, "AccentColorMenu", bgr, RegistryValueKind.DWord);
-                changed |= Write(key, "StartColorMenu", bgr, RegistryValueKind.DWord);
+                // Menu DWORDs trigger system-wide refreshes even without a broadcast.
+                // Leave them with Windows. The native taskbar reads our shared color.
                 changed |= Write(key, "AccentPalette", MakePalette(c), RegistryValueKind.Binary);
             }
             using (var key = open(Desktop))
                 changed |= Write(key, "AutoColorization", 0, RegistryValueKind.DWord);
             if (light.HasValue)
                 using (var key = open(Personalize))
-                    changed |= Write(key, "AppsUseLightTheme", light.Value ? 1 : 0, RegistryValueKind.DWord);
+                    appearance |= Write(key, "AppsUseLightTheme", light.Value ? 1 : 0, RegistryValueKind.DWord);
             else if (darkApps)
                 using (var key = open(Personalize))
-                    changed |= Write(key, "AppsUseLightTheme", 0, RegistryValueKind.DWord);
+                    appearance |= Write(key, "AppsUseLightTheme", 0, RegistryValueKind.DWord);
             if (colorizeShell)
                 using (var key = open(Personalize))
                 {
-                    changed |= Write(key, "ColorPrevalence", 1, RegistryValueKind.DWord);
+                    appearance |= Write(key, "ColorPrevalence", 1, RegistryValueKind.DWord);
                 }
-            if (changed) notify();
+            if (appearance) notify(ThemeChange.Appearance);
+            else if (changed) notify(ThemeChange.Accent);
         }
 
         private static bool Write(RegistryKey key, string name, object value, RegistryValueKind kind)
@@ -653,8 +655,42 @@ namespace QQMusicWallpaperThemeSync
 
         private static readonly QQMusicWallpaper.ThemeNotifications notifications = new QQMusicWallpaper.ThemeNotifications(DeliverNotifications);
 
-        private static void DeliverNotifications()
+        // Explorer and taskbar brushes already consume the shared color map.
+        // A song accent is not a Windows visual-style replacement. Do not
+        // invalidate theme handles in every process just to change one color.
+        internal static void DeliverPlayback(ThemeChange change, IEnumerable<IntPtr> shell,
+            Action<Action<IntPtr>> visitVisible, Func<IntPtr, int> send)
         {
+            var sent = new HashSet<IntPtr>();
+            void Update(IntPtr hwnd)
+            {
+                if (hwnd != IntPtr.Zero && sent.Add(hwnd)) send(hwnd);
+            }
+            foreach (IntPtr hwnd in shell) Update(hwnd);
+            if (change == ThemeChange.Appearance) visitVisible(Update);
+        }
+
+        private static void DeliverNotifications(ThemeChange change)
+        {
+            if (change != ThemeChange.Restore)
+            {
+                var watch = Stopwatch.StartNew();
+                int targets = 0, timeouts = 0, errors = 0;
+                var shell = new[] { QQMusicWallpaper.Native.FindWindow("Shell_TrayWnd", null),
+                    QQMusicWallpaper.Native.FindWindow("Progman", null) };
+                DeliverPlayback(change, shell, VisitVisible, hwnd =>
+                {
+                    targets++;
+                    int status = SendSettings(hwnd);
+                    if (status == 1460) timeouts++;
+                    else if (status != 0) errors++;
+                    return status;
+                });
+                QQMusicWallpaper.RuntimeLog.Write("Theme update: kind=" + change + "; windows=" + targets +
+                    "; timeouts=" + timeouts + "; errors=" + errors + "; elapsedMs=" + watch.ElapsedMilliseconds);
+                return;
+            }
+
             var elapsed = Stopwatch.StartNew(); int delayed = 0, visited = 0;
             uint self;
             using (var process = Process.GetCurrentProcess()) self = (uint)process.Id;
@@ -690,6 +726,26 @@ namespace QQMusicWallpaperThemeSync
                 QQMusicWallpaper.RuntimeLog.Write("Theme notification batch: windows=" + visited +
                     "; timeouts=" + delayed + "; denied=" + denied + "; otherFailures=" + failed +
                     "; unqueued=" + unqueued + "; elapsedMs=" + elapsed.ElapsedMilliseconds);
+        }
+
+        private static void VisitVisible(Action<IntPtr> update)
+        {
+            uint self;
+            using (var process = Process.GetCurrentProcess()) self = (uint)process.Id;
+            var windows = new List<KeyValuePair<IntPtr, uint>>();
+            QQMusicWallpaper.Native.EnumWindows((hwnd, unused) =>
+            {
+                if (QQMusicWallpaper.Native.IsWindowVisible(hwnd) &&
+                    QQMusicWallpaper.Native.GetWindowThreadProcessId(hwnd, out uint pid) != 0 && pid != self)
+                    windows.Add(new KeyValuePair<IntPtr, uint>(hwnd, pid));
+                return true;
+            }, IntPtr.Zero);
+            // Serialize real light/dark updates off the hook thread. Re-check
+            // ownership because another window may disappear during delivery.
+            foreach (var pair in windows)
+                if (QQMusicWallpaper.Native.IsWindowVisible(pair.Key) &&
+                    QQMusicWallpaper.Native.GetWindowThreadProcessId(pair.Key, out uint owner) != 0 &&
+                    owner == pair.Value) update(pair.Key);
         }
 
         internal static int SendSettings(IntPtr window)

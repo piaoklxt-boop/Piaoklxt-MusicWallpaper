@@ -23,6 +23,8 @@ internal static class RenderingConflictRegression
         run("render conflict stalled capture stays single flight without blocking settings", Capture);
         run("render conflict palette and tone do not dictate Windows black or white theme", ColorIndependence);
         run("render conflict unchanged registry colors do not rebroadcast or force a dark taskbar", RegistryChanges);
+        run("render conflict song changes never trigger a full application theme reload", SongUpdate);
+        run("render conflict accents skip ordinary windows and brightness requests survive coalescing", PlaybackDelivery);
         run("render conflict taskbar transparency works without acrylic", TaskbarTransparency);
         run("render conflict theme notification queues the payload-free second message", NotificationOrder);
         run("render conflict native theme messages time out on an unresponsive receiver", NativeTimeout);
@@ -137,7 +139,7 @@ internal static class RenderingConflictRegression
         {
             foreach (Color accent in new[] { Color.FromArgb(56,179,209), Color.White, Color.Black, Color.Yellow, Color.Blue, Color.Red })
             {
-                ThemeRegistry.Apply(accent, true, false, false, open, () => {});
+                ThemeRegistry.Apply(accent, true, false, false, open, _ => {});
                 using var key = open(@"Software\Microsoft\Windows\CurrentVersion\Explorer\Accent");
                 var p = (byte[])key.GetValue("AccentPalette");
                 Console.WriteLine("INFO accent={0:X6} palette={1}", accent.ToArgb() & 0xffffff, BitConverter.ToString(p));
@@ -160,7 +162,7 @@ internal static class RenderingConflictRegression
         try
         {
             using(var key=open(personalize))key.SetValue("SystemUsesLightTheme",1);
-            int notified=0;Action notify=()=>notified++;
+            int notified=0;Action<ThemeChange> notify=_=>notified++;
             ThemeRegistry.Apply(Color.Coral,true,true,false,open,notify);
             ThemeRegistry.Apply(Color.Coral,true,true,false,open,notify);
             Assert(notified==1,"Unchanged DWORD or binary palette caused another broadcast");
@@ -170,6 +172,66 @@ internal static class RenderingConflictRegression
         }
         finally {Registry.CurrentUser.DeleteSubKeyTree(root);}
     }
+    private static void SongUpdate()
+    {
+        string root = @"Software\Piaoklxt-Regression-" + Guid.NewGuid().ToString("N");
+        Func<string,RegistryKey> open = path => Registry.CurrentUser.CreateSubKey(root + @"\" + path);
+        var changes = new System.Collections.Generic.List<ThemeChange>();
+        try
+        {
+            using var menu = open(@"Software\Microsoft\Windows\CurrentVersion\Explorer\Accent");
+            menu.SetValue("StartColorMenu", 12345, RegistryValueKind.DWord);
+            ThemeRegistry.Apply(Color.Coral, true, false, false, open, changes.Add);
+            ThemeRegistry.Apply(Color.Teal, true, false, false, open, changes.Add);
+            ThemeRegistry.Apply(Color.Teal, true, false, false, open, changes.Add);
+            ThemeRegistry.Apply(Color.Teal, false, false, false, open, changes.Add);
+            Assert(changes.Count == 3 && changes[0] == ThemeChange.Appearance &&
+                changes[1] == ThemeChange.Accent && changes[2] == ThemeChange.Appearance,
+                "Automatic accent-only change woke every app or dropped a light/dark change");
+            using var accent = open(@"Software\Microsoft\Windows\CurrentVersion\Explorer\Accent");
+            var p = (byte[])accent.GetValue("AccentPalette");
+            Assert(menu.GetValue("AccentColorMenu") == null && (int)menu.GetValue("StartColorMenu") == 12345,
+                "Song colors wrote the system menu values that stall unrelated applications");
+            ThemeRegistry.Apply(Color.Blue, false, true, false, open, changes.Add);
+            Assert(menu.GetValue("AccentColorMenu") == null && (int)menu.GetValue("StartColorMenu") == 12345,
+                "Colorizing the shell re-enabled blocking per-song menu writes");
+            Assert(p[12] == 0 && p[13] == 128 && p[14] == 128, "Optimized update lost the Windows accent");
+        }
+        finally { Registry.CurrentUser.DeleteSubKeyTree(root); }
+    }
+
+    private static void PlaybackDelivery()
+    {
+        using var shell = new OrderedReceiver();
+        using var other = new OrderedReceiver();
+        var roots = new[] { shell.Handle, IntPtr.Zero, shell.Handle };
+        ThemeRegistry.DeliverPlayback(ThemeChange.Accent, roots, _ => throw new Exception("Enumerated apps"),
+            ThemeRegistry.SendSettings);
+        Application.DoEvents();
+        Assert(shell.Seen == "ImmersiveColorSet" && other.Seen == "", "Accent caused a theme reload");
+        ThemeRegistry.DeliverPlayback(ThemeChange.Appearance, roots, send => { send(shell.Handle); send(other.Handle); },
+            ThemeRegistry.SendSettings);
+        Application.DoEvents();
+        Assert(shell.Seen == "ImmersiveColorSetImmersiveColorSet" && other.Seen == "ImmersiveColorSet",
+            "Brightness update was lost or requested a second redraw");
+
+        using var entered = new ManualResetEvent(false);
+        using var release = new ManualResetEvent(false);
+        using var complete = new ManualResetEvent(false);
+        ThemeChange observed = ThemeChange.None;
+        var queue = new ThemeNotifications(change =>
+        {
+            if (!entered.WaitOne(0)) { entered.Set(); release.WaitOne(3000); }
+            else { observed = change; complete.Set(); }
+        });
+        queue.Request(ThemeChange.Accent);
+        Assert(entered.WaitOne(1000), "Missing first update");
+        queue.Request(ThemeChange.Appearance);
+        queue.Request(ThemeChange.Accent);
+        release.Set();
+        Assert(complete.WaitOne(1500) && observed == ThemeChange.Appearance, "A later accent swallowed brightness");
+    }
+
     private static void TaskbarTransparency()
     {
         using(var panel=new ControlPanelForm(new ThemePreferences{TaskbarColors=true},new ExplorerAppearanceSettings{TaskbarAcrylic=false}))

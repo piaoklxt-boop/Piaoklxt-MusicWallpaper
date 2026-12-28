@@ -1,6 +1,8 @@
 # Piaoklxt-MusicWallpaper
 
-Local candidate v1.7.14 supports QQ Music and NetEase Cloud Music. Select the wallpaper player in the player tab or tray. Start NetEase in accessibility mode from the tray and open a song. The theme panel offers solid, gradient and multicolor modes. Solid and gradient can follow the selected wallpaper player or a fixed color source. NetEase supplies the lyrics-side color and the left-to-right gradient through the album artwork bound to the native lyrics view. If unavailable, the last confirmed pair is reused, or the original image is shown on first use.
+Track changes leave Windows menu colors alone. Window accents, taskbar backgrounds and lyric wallpapers still follow the configured theme.
+
+Local candidate v1.7.16 supports QQ Music and NetEase Cloud Music. Select the wallpaper player in the player tab or tray. Start NetEase in accessibility mode from the tray and open a song. The theme panel offers solid, gradient and multicolor modes. Solid and gradient can follow the selected wallpaper player or a fixed color source. NetEase supplies the lyrics-side color and the left-to-right gradient through the album artwork bound to the native lyrics view. If unavailable, the last confirmed pair is reused, or the original image is shown on first use.
 
 v1.4.0 adds automatic virtual-desktop pinning, Explorer folder sizes, native lyric colors and media commands, plus broader app themes and smoother window movement.
 

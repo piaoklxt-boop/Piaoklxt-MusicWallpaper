@@ -3,17 +3,22 @@ using System.Threading;
 
 namespace QQMusicWallpaper;
 
+internal enum ThemeChange { None, Accent, Appearance, Restore }
+
 internal sealed class ThemeNotifications
 {
-    private readonly Action deliver;
+    private readonly Action<ThemeChange> deliver;
     private readonly object gate = new object();
-    private bool running, pending;
-    internal ThemeNotifications(Action deliver) { this.deliver = deliver; }
-    internal void Request()
+    private bool running;
+    private ThemeChange pending;
+    internal ThemeNotifications(Action deliver) : this(_ => deliver()) { }
+    internal ThemeNotifications(Action<ThemeChange> deliver) { this.deliver = deliver; }
+    internal void Request(ThemeChange change = ThemeChange.Restore)
     {
         lock (gate)
         {
-            pending = true;
+            // Coalescing must not downgrade a pending brightness change or restore.
+            if (change > pending) pending = change;
             if (running) return;
             running = true;
         }
@@ -23,12 +28,14 @@ internal sealed class ThemeNotifications
     {
         while (true)
         {
+            ThemeChange next;
             lock (gate)
             {
-                if (!pending) { running = false; return; }
-                pending = false;
+                if (pending == ThemeChange.None) { running = false; return; }
+                next = pending;
+                pending = ThemeChange.None;
             }
-            try { deliver(); }
+            try { deliver(next); }
             catch (Exception error) { RuntimeLog.Write("Theme notification failed: " + error.GetType().Name); }
         }
     }
